@@ -6,7 +6,8 @@
 
 import { createNode } from './factory';
 import { pointsBounds } from './geometry';
-import type { Paint, PathPoint, SceneNode } from './types';
+import { uid } from './factory';
+import type { Asset, Paint, PathPoint, SceneNode } from './types';
 
 interface Mat {
   a: number;
@@ -63,10 +64,19 @@ function styleOf(el: Element, inherited: Record<string, string>): Record<string,
   return s;
 }
 
+/** Resolves url(#id) references (gradients, image patterns) inside one SVG document. */
+type RefResolver = (id: string) => Paint | { type: 'image'; href: string } | null;
+let currentResolver: RefResolver = () => null;
+
 function paint(v: string | undefined, def: Paint): Paint {
   if (v === undefined) return def;
   if (v === 'none' || v === 'transparent') return { type: 'none' };
-  if (v.startsWith('url(')) return { type: 'solid', color: '#888888' };
+  if (v.startsWith('url(')) {
+    const id = /url\(\s*['"]?#([^'")\s]+)/.exec(v)?.[1];
+    const r = id ? currentResolver(id) : null;
+    if (r && r.type !== 'image') return r;
+    return r ? { type: 'none' } : { type: 'solid', color: '#888888' };
+  }
   if (v === 'currentColor') return { type: 'solid', color: '#ffffff' };
   return { type: 'solid', color: v };
 }
@@ -213,6 +223,8 @@ function arcPoints(x1: number, y1: number, rx: number, ry: number, phiDeg: numbe
 export interface SvgImportResult {
   nodes: SceneNode[]; // flat list; first-level nodes have parentId === null
   rootIds: string[];
+  /** Embedded raster images referenced by image nodes (add them to doc.assets). */
+  assets: Asset[];
   width: number;
   height: number;
 }
@@ -225,6 +237,62 @@ export function importSvg(markup: string, ox = 0, oy = 0, targetWidth?: number):
   const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
   const svg = doc.querySelector('svg');
   if (!svg || doc.querySelector('parsererror')) throw new Error('Ungültiges SVG');
+  const assets: Asset[] = [];
+  const refById = (id: string) => doc.getElementById(id);
+  const hrefOf = (el: Element) => el.getAttribute('href') ?? el.getAttribute('xlink:href') ?? el.getAttributeNS('http://www.w3.org/1999/xlink', 'href') ?? '';
+  const resolve: RefResolver = (id) => {
+    const el = refById(id);
+    if (!el) return null;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'lineargradient' || tag === 'radialgradient') {
+      let src: Element = el;
+      while (!src.querySelector('stop') && hrefOf(src).startsWith('#')) {
+        const nxt = refById(hrefOf(src).slice(1));
+        if (!nxt) break;
+        src = nxt;
+      }
+      const stops = Array.from(src.querySelectorAll('stop')).map((st) => {
+        const ss = styleOf(st, {});
+        const off = st.getAttribute('offset') ?? '0';
+        return { offset: off.endsWith('%') ? parseFloat(off) / 100 : parseFloat(off) || 0, color: ss['stop-color'] ?? st.getAttribute('stop-color') ?? '#000000' };
+      });
+      if (!stops.length) return null;
+      if (stops.length === 1) return { type: 'solid', color: stops[0].color };
+      const n = (k: string, d: number) => {
+        const v = el.getAttribute(k);
+        return v === null ? d : v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v);
+      };
+      const angle = tag === 'lineargradient' ? (Math.atan2(n('y2', 0) - n('y1', 0), n('x2', 1) - n('x1', 0)) * 180) / Math.PI + 90 : 180;
+      return { type: 'linear', angle: Math.round(angle), stops };
+    }
+    if (tag === 'pattern') {
+      const use = el.querySelector('use, image');
+      if (!use) return null;
+      const img = use.tagName.toLowerCase() === 'image' ? use : refById(hrefOf(use).slice(1));
+      const href = img ? hrefOf(img) : '';
+      return href.startsWith('data:image/') ? { type: 'image', href } : null;
+    }
+    if (tag === 'image') {
+      const href = hrefOf(el);
+      return href.startsWith('data:image/') ? { type: 'image', href } : null;
+    }
+    return null;
+  };
+  currentResolver = resolve;
+  const assetFor = (href: string, name: string) => {
+    let a = assets.find((x) => x.dataUrl === href);
+    if (!a) {
+      a = { id: uid('asset'), name, kind: 'image', mime: /^data:([^;,]+)/.exec(href)?.[1] ?? 'image/png', dataUrl: href };
+      assets.push(a);
+    }
+    return a;
+  };
+  const imageFill = (st: Record<string, string>) => {
+    const f = st['fill'];
+    const id = f?.startsWith('url(') ? /url\(\s*['"]?#([^'")\s]+)/.exec(f)?.[1] : undefined;
+    const r = id ? resolve(id) : null;
+    return r && r.type === 'image' ? r.href : null;
+  };
   const vb = (svg.getAttribute('viewBox') ?? '').split(/[\s,]+/).map(Number);
   const w = parseFloat(svg.getAttribute('width') ?? '') || vb[2] || 100;
   const h = parseFloat(svg.getAttribute('height') ?? '') || vb[3] || 100;
@@ -239,7 +307,7 @@ export function importSvg(markup: string, ox = 0, oy = 0, targetWidth?: number):
 
   const walk = (el: Element, m: Mat, st: Record<string, string>, parent: SceneNode | null) => {
     const tag = el.tagName.toLowerCase().replace(/^svg:/, '');
-    if (['defs', 'style', 'title', 'desc', 'metadata', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'symbol'].includes(tag)) return;
+    if (['defs', 'style', 'title', 'desc', 'metadata', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'symbol', 'pattern', 'filter'].includes(tag)) return;
     const mm = mul(m, parseTransform(el.getAttribute('transform')));
     const style = styleOf(el, st);
     const fill = paint(style['fill'], { type: 'solid', color: '#000000' });
@@ -254,15 +322,33 @@ export function importSvg(markup: string, ox = 0, oy = 0, targetWidth?: number):
       else rootIds.push(n.id);
     };
     const asPath = (subs: { points: PathPoint[]; closed: boolean }[], name: string) => {
-      for (const sp of subs) {
-        if (sp.points.length < 2) continue;
-        const pts = sp.points.map((p) => ({
-          ...ap(mm, p.x, p.y),
-          in: p.in ? ap(mm, p.in.x, p.in.y) : undefined,
-          out: p.out ? ap(mm, p.out.x, p.out.y) : undefined,
+      const mapped = subs
+        .filter((sp) => sp.points.length >= 2)
+        .map((sp) => ({
+          closed: sp.closed || fill.type !== 'none',
+          points: sp.points.map((p) => ({
+            ...ap(mm, p.x, p.y),
+            in: p.in ? ap(mm, p.in.x, p.in.y) : undefined,
+            out: p.out ? ap(mm, p.out.x, p.out.y) : undefined,
+          })),
         }));
-        const b = pointsBounds(pts);
-        add(createNode('path', { name, points: pts, closed: sp.closed || fill.type !== 'none', fill, stroke, strokeWidth: sw, opacity, ...b }));
+      if (!mapped.length) return;
+      const imgHref = imageFill(style);
+      if (imgHref) {
+        const b = pointsBounds(mapped.flatMap((m) => m.points));
+        const asset = assetFor(imgHref, name);
+        add(createNode('image', { name: 'Bild', assetId: asset.id, ...b, fit: 'cover', opacity }));
+        return;
+      }
+      if (mapped.length > 1 && fill.type !== 'none') {
+        // Compound shape (letters, icons with holes): one node, even-odd contours.
+        const b = pointsBounds(mapped.flatMap((m) => m.points));
+        add(createNode('path', { name, points: mapped[0].points, contours: mapped.slice(1), closed: true, fill, stroke, strokeWidth: sw, opacity, ...b }));
+        return;
+      }
+      for (const sp of mapped) {
+        const b = pointsBounds(sp.points);
+        add(createNode('path', { name, points: sp.points, closed: sp.closed, fill, stroke, strokeWidth: sw, opacity, ...b }));
       }
     };
     const axisAligned = Math.abs(mm.b) < 1e-6 && Math.abs(mm.c) < 1e-6;
@@ -284,6 +370,13 @@ export function importSvg(markup: string, ox = 0, oy = 0, targetWidth?: number):
           y = num('y'),
           rw = num('width'),
           rh = num('height');
+        const imgHref = imageFill(style);
+        if (imgHref) {
+          const p = ap(mm, x, y);
+          const asset = assetFor(imgHref, el.getAttribute('id') ?? 'Bild');
+          add(createNode('image', { name: 'Bild', assetId: asset.id, x: p.x, y: p.y, width: rw * Math.hypot(mm.a, mm.b), height: rh * Math.hypot(mm.c, mm.d), fit: 'cover', opacity }));
+          return;
+        }
         if (axisAligned) {
           const p = ap(mm, x, y);
           add(createNode('rect', { x: p.x, y: p.y, width: rw * mm.a, height: rh * mm.d, radius: num('rx', num('ry')) * mm.a, fill, stroke, strokeWidth: sw, opacity }));
@@ -354,6 +447,14 @@ export function importSvg(markup: string, ox = 0, oy = 0, targetWidth?: number):
         );
         return;
       }
+      case 'image': {
+        const href = hrefOf(el);
+        if (!href.startsWith('data:image/')) return; // never fetch external resources
+        const p = ap(mm, num('x'), num('y'));
+        const asset = assetFor(href, el.getAttribute('id') ?? 'Bild');
+        add(createNode('image', { name: 'Bild', assetId: asset.id, x: p.x, y: p.y, width: num('width') * Math.hypot(mm.a, mm.b), height: num('height') * Math.hypot(mm.c, mm.d), fit: 'fill', opacity }));
+        return;
+      }
       default:
         return;
     }
@@ -373,5 +474,6 @@ export function importSvg(markup: string, ox = 0, oy = 0, targetWidth?: number):
     return n;
   };
   nodes.forEach(fit);
-  return { nodes, rootIds, width: w * s, height: h * s };
+  currentResolver = () => null;
+  return { nodes, rootIds, assets, width: w * s, height: h * s };
 }

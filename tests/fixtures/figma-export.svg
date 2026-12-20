@@ -1,0 +1,10 @@
+<svg width="200" height="100" viewBox="0 0 200 100" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<rect width="200" height="100" fill="url(#paint0_linear_1_2)"/>
+<rect x="10" y="10" width="80" height="80" rx="8" fill="url(#pattern0)"/>
+<path fill-rule="evenodd" d="M120 20H180V80H120V20ZM135 35H165V65H135V35Z" fill="#ffffff"/>
+<defs>
+<pattern id="pattern0" patternContentUnits="objectBoundingBox" width="1" height="1"><use xlink:href="#image0_1_2" transform="scale(0.01)"/></pattern>
+<linearGradient id="paint0_linear_1_2" x1="0" y1="0" x2="200" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#2B2FD9"/><stop offset="1" stop-color="#FF5A1F"/></linearGradient>
+<image id="image0_1_2" width="100" height="100" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="/>
+</defs>
+</svg>

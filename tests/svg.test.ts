@@ -54,3 +54,20 @@ describe('boolean operations (paper.js)', () => {
     expect(s.contours?.length).toBe(1);
   });
 });
+
+describe('Figma SVG exports', () => {
+  it('keeps gradients, embedded images and compound paths', async () => {
+    const { readFileSync } = await import('node:fs');
+    const svg = readFileSync('tests/fixtures/figma-export.svg', 'utf8');
+    const res = importSvg(svg, 0, 0);
+    const bg = res.nodes.find((n) => n.type === 'rect') as any;
+    expect(bg.fill.type).toBe('linear');
+    expect(bg.fill.stops).toHaveLength(2);
+    const img = res.nodes.find((n) => n.type === 'image') as any;
+    expect(img).toBeTruthy();
+    expect(res.assets).toHaveLength(1);
+    expect(img.assetId).toBe(res.assets[0].id);
+    const ring = res.nodes.find((n) => n.type === 'path') as any;
+    expect(ring.contours).toHaveLength(1);
+  });
+});

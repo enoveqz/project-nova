@@ -322,6 +322,7 @@ export function executeActions(doc: NovaDocument, actions: Action[], meta: Recor
         case 'create_svg': {
           const res = importSvg(a.svg, a.x, a.y, a.width);
           if (!res.nodes.length) throw new Error('SVG enthielt keine unterstützten Elemente');
+          for (const asset of res.assets) doc.assets[asset.id] = asset;
           for (const n of res.nodes) {
             tag(n);
             page.nodes[n.id] = n;

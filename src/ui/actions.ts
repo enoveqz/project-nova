@@ -263,6 +263,7 @@ export function importSvgText(text: string, at?: { x: number; y: number }, name 
   let gid: string | null = null;
   s.apply('SVG importieren', (d) => {
     const p = activePage(d);
+    for (const a of res.assets) d.assets[a.id] = a;
     for (const n of res.nodes) p.nodes[n.id] = n;
     p.rootIds.push(...res.rootIds);
     gid = res.rootIds.length > 1 ? groupNodes(p, res.rootIds, name.replace(/\.svg$/i, '')) : res.rootIds[0];
