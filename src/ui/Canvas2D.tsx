@@ -265,7 +265,7 @@ export function Canvas2D() {
           s.preview((d) => {
             const p = activePage(d).nodes[penId] as PathNode;
             p.closed = true;
-            if (p.fill.type === 'none') p.fill = { type: 'solid', color: '#7c5cff' };
+            if (p.fill.type === 'none') p.fill = { type: 'solid', color: '#3d45e6' };
             fitPath(activePage(d), penId);
           });
           finishPen();

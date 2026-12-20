@@ -8,7 +8,8 @@ mkdirSync(out, { recursive: true });
 const log = (...a) => console.log('[e2e]', ...a);
 const errors = [];
 
-const app = await electron.launch({ args: ['.', '--no-sandbox'], env: { ...process.env, NOVA_E2E: '1' } });
+const exe = process.env.NOVA_EXE;
+const app = await electron.launch(exe ? { executablePath: exe, args: ['--no-sandbox'], env: { ...process.env, NOVA_E2E: '1' } } : { args: ['.', '--no-sandbox'], env: { ...process.env, NOVA_E2E: '1' } });
 const win = await app.firstWindow();
 win.on('pageerror', (e) => errors.push(String(e)));
 win.on('console', (m) => m.type() === 'error' && errors.push(m.text()));

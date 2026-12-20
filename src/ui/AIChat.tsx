@@ -197,7 +197,7 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
       <div className="ai-head" onPointerDown={startDrag} onDoubleClick={() => setMaximized((m) => !m)}>
         <span className="ai-orb" data-busy={busy} />
         <div className="ai-title">
-          <b>NOVA Assistent</b>
+          <b>Assistent</b>
           <button className="ai-model" onClick={onOpenSettings} title="Modell wählen">
             {providerLabel} <Icon name="chevronDown" size={11} />
           </button>

@@ -7,6 +7,7 @@ import { useEditor } from '../store/editor';
 import * as A from './actions';
 import { AIChat } from './AIChat';
 import { Canvas2D } from './Canvas2D';
+import { ErrorBoundary } from './ErrorBoundary';
 import { ExportDialog, SettingsDialog } from './Dialogs';
 import { LeftPanel } from './LeftPanel';
 import { RightPanel } from './RightPanel';
@@ -207,9 +208,11 @@ export function App() {
               <Toolbar />
             </>
           ) : (
-            <Suspense fallback={<div className="loading-3d">3D-Engine wird geladen…</div>}>
-              <Viewport3D />
-            </Suspense>
+            <ErrorBoundary title="3D-Ansicht konnte nicht starten" onBack={() => useEditor.getState().setMode('2d')}>
+              <Suspense fallback={<div className="loading-3d">3D-Engine wird geladen…</div>}>
+                <Viewport3D />
+              </Suspense>
+            </ErrorBoundary>
           )}
         </main>
         <RightPanel />

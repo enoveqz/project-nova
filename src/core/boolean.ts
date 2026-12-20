@@ -71,7 +71,7 @@ export function booleanNodes(nodes: SceneNode[], op: BooleanOp): PathNode | null
     points: subs[0].points,
     contours: subs.slice(1).map((s) => ({ points: s.points, closed: true })),
     closed: true,
-    fill: base.fill.type === 'none' ? { type: 'solid', color: '#7c5cff' } : base.fill,
+    fill: base.fill.type === 'none' ? { type: 'solid', color: '#3d45e6' } : base.fill,
     stroke: base.stroke,
     strokeWidth: base.strokeWidth,
     opacity: base.opacity,

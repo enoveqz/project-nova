@@ -210,7 +210,7 @@ function SceneContents({ tmode }: { tmode: TMode }) {
       {scene.lights.map((l) => (
         <LightView key={l.id} light={l} />
       ))}
-      <hemisphereLight args={['#bcc4ff', '#1a1420', 0.25]} />
+      <hemisphereLight args={['#e9ecff', '#121317', 0.25]} />
       <Suspense fallback={null}>
         {scene.order.map((id) => {
           const o = scene.objects[id];
@@ -223,10 +223,10 @@ function SceneContents({ tmode }: { tmode: TMode }) {
         args={[40, 40]}
         cellSize={0.5}
         cellThickness={0.6}
-        cellColor="#2a2a3a"
+        cellColor="#23252b"
         sectionSize={2.5}
         sectionThickness={1}
-        sectionColor="#3d3a5c"
+        sectionColor="#363943"
         fadeDistance={35}
         infiniteGrid
       />
@@ -255,7 +255,7 @@ function SceneContents({ tmode }: { tmode: TMode }) {
       )}
       <OrbitControls ref={orbit} makeDefault target={scene.camera.target} enableDamping dampingFactor={0.12} />
       <GizmoHelper alignment="bottom-right" margin={[72, 72]}>
-        <GizmoViewport axisColors={['#ff5c7a', '#5cffa1', '#5c9dff']} labelColor="#0b0b10" />
+        <GizmoViewport axisColors={['#ff5f57', '#34c77b', '#5560ff']} labelColor="#0f1013" />
       </GizmoHelper>
     </>
   );
@@ -401,7 +401,7 @@ function SelectionOutline() {
   });
   return (
     <mesh ref={parentRef} geometry={geo ?? undefined} scale={1.03} userData={{ helper: true }} raycast={() => null}>
-      <meshBasicMaterial color="#8b7bff" side={THREE.BackSide} transparent opacity={0.9} />
+      <meshBasicMaterial color="#5560ff" side={THREE.BackSide} transparent opacity={0.9} />
     </mesh>
   );
 }
@@ -415,7 +415,7 @@ function SelectionBox() {
     const box = new THREE.Box3().setFromObject(parent);
     const inv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
     box.applyMatrix4(inv);
-    const helper = new THREE.Box3Helper(box, new THREE.Color('#8b7bff'));
+    const helper = new THREE.Box3Helper(box, new THREE.Color('#5560ff'));
     helper.userData.helper = true;
     group.current!.add(helper);
     ref.current = helper;

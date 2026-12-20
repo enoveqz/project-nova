@@ -18,7 +18,7 @@ const nodeSchema = z
 const pageSchema = z.object({
   id: z.string(),
   name: z.string(),
-  background: z.string().default('#0d0d12'),
+  background: z.string().default('#111215'),
   nodes: z.record(z.string(), nodeSchema),
   rootIds: z.array(z.string()),
 });

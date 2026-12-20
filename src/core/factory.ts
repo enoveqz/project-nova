@@ -48,7 +48,7 @@ function base(type: NodeType, p: Partial<BaseNode>): BaseNode {
     opacity: p.opacity ?? 1,
     visible: p.visible ?? true,
     locked: p.locked ?? false,
-    fill: p.fill ?? { type: 'solid', color: '#7c5cff' },
+    fill: p.fill ?? { type: 'solid', color: '#3d45e6' },
     stroke: p.stroke ?? { type: 'none' },
     strokeWidth: p.strokeWidth ?? 1,
     shadow: p.shadow ?? null,
@@ -124,10 +124,10 @@ export function createNode(type: NodeType, props: Record<string, any> = {}): Sce
 }
 
 export function createPage(name = 'Seite 1'): Page {
-  return { id: uid('page'), name, background: '#0d0d12', nodes: {}, rootIds: [] };
+  return { id: uid('page'), name, background: '#111215', nodes: {}, rootIds: [] };
 }
 
-export function defaultMaterial(color = '#8b7bff'): Material3D {
+export function defaultMaterial(color = '#e6e8ee'): Material3D {
   return { color, metalness: 0.1, roughness: 0.45, emissive: '#000000', opacity: 1, wireframe: false, textureAssetId: null };
 }
 
@@ -159,7 +159,7 @@ export function defaultLights(): Light3D[] {
   return [
     { id: uid('l'), name: 'Umgebungslicht', kind: 'ambient', color: '#ffffff', intensity: 0.45, position: [0, 0, 0], castShadow: false },
     { id: uid('l'), name: 'Hauptlicht', kind: 'directional', color: '#ffffff', intensity: 1.6, position: [5, 8, 4], castShadow: true },
-    { id: uid('l'), name: 'Akzentlicht', kind: 'point', color: '#8b7bff', intensity: 8, position: [-4, 3, -3], castShadow: false },
+    { id: uid('l'), name: 'Akzentlicht', kind: 'point', color: '#8a90ff', intensity: 6, position: [-4, 3, -3], castShadow: false },
   ];
 }
 
@@ -168,7 +168,7 @@ export function createScene3D(): Scene3D {
     objects: {},
     order: [],
     lights: defaultLights(),
-    background: '#0b0b10',
+    background: '#0f1013',
     camera: { position: [4, 3.2, 5], target: [0, 0.5, 0], fov: 45 },
   };
 }

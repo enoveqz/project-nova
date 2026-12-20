@@ -296,9 +296,9 @@ function PaintEditor({ paint, onChange, allowNone, noGradient }: { paint: Paint;
   ] as { value: Paint['type']; label: string }[];
   const switchTo = (t: Paint['type']) => {
     if (t === 'none') onChange({ type: 'none' });
-    if (t === 'solid') onChange({ type: 'solid', color: paint.type === 'linear' ? paint.stops[0].color : '#7c5cff' });
+    if (t === 'solid') onChange({ type: 'solid', color: paint.type === 'linear' ? paint.stops[0].color : '#3d45e6' });
     if (t === 'linear')
-      onChange({ type: 'linear', angle: 135, stops: [{ offset: 0, color: paint.type === 'solid' ? paint.color : '#7c5cff' }, { offset: 1, color: '#00d4ff' }] });
+      onChange({ type: 'linear', angle: 135, stops: [{ offset: 0, color: paint.type === 'solid' ? paint.color : '#3d45e6' }, { offset: 1, color: '#8a90ff' }] });
   };
   return (
     <div className="paint-editor">

@@ -537,7 +537,7 @@ export function extrudeFromNode(node: SceneNode, depth = 0.4, size = 2): Extrude
   const scale = size / Math.max(node.width, node.height, 1);
   const shape = outline.map((p) => ({ x: (p.x - cx) * scale, y: -(p.y - cy) * scale }));
   const color =
-    node.fill.type === 'solid' ? node.fill.color : node.fill.type === 'linear' ? node.fill.stops[0]?.color ?? '#8b7bff' : node.stroke.type === 'solid' ? node.stroke.color : '#8b7bff';
+    node.fill.type === 'solid' ? node.fill.color : node.fill.type === 'linear' ? node.fill.stops[0]?.color ?? '#e6e8ee' : node.stroke.type === 'solid' ? node.stroke.color : '#e6e8ee';
   return {
     id: uid('o3'),
     name: `${node.name} (3D)`,

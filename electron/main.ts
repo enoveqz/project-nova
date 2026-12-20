@@ -4,6 +4,10 @@
 // AI providers, so secrets never reach the renderer.
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, shell } from 'electron';
+
+// Allow the software WebGL fallback on machines whose GPU is blocklisted.
+// NOVA only loads its own bundled pages, so this does not expose untrusted web content.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
