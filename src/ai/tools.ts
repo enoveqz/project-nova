@@ -1,0 +1,524 @@
+// Structured, validated tool interface between the LLM and the document.
+// The model never executes code: it emits JSON actions that are validated with
+// zod and applied through the same document operations the UI uses, inside a
+// single undoable transaction.
+
+import { z } from 'zod';
+import { createNode, createPrimitive, uid } from '../core/factory';
+import { nodeBounds } from '../core/geometry';
+import {
+  activePage,
+  add3D,
+  addNode,
+  alignNodes,
+  autoSizeText,
+  delete3D,
+  deleteNodes,
+  extrudeFromNode,
+  flatten,
+  groupNodes,
+  isContainer,
+  reorder,
+  reparent,
+  updateNode,
+  readableTextColor,
+} from '../core/ops';
+import { importSvg } from '../core/svgImport';
+import type { NovaDocument, Paint, SceneNode } from '../core/types';
+
+const color = z.string().regex(/^(#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\([^)]*\)|hsla?\([^)]*\)|[a-zA-Z]+)$/, 'Ungültige Farbe');
+const num = z.number().finite();
+const id = z.string().min(1);
+
+const gradient = z.object({
+  angle: num.default(90),
+  stops: z.array(z.object({ offset: z.number().min(0).max(1), color })).min(2),
+});
+const fillSpec = z.union([color, z.object({ gradient })]).optional();
+
+function toPaint(f: z.infer<typeof fillSpec> | undefined | null): Paint | undefined {
+  if (f === undefined) return undefined;
+  if (f === null) return { type: 'none' };
+  if (typeof f === 'string') return f === 'none' || f === 'transparent' ? { type: 'none' } : { type: 'solid', color: f };
+  return { type: 'linear', angle: f.gradient.angle, stops: f.gradient.stops };
+}
+
+const shadow = z.object({ x: num.default(0), y: num.default(8), blur: num.min(0).default(24), color: color.default('rgba(0,0,0,0.35)') });
+
+const common = {
+  name: z.string().max(120).optional(),
+  x: num,
+  y: num,
+  parentId: id.optional().describe('Frame oder Gruppe, in die das Objekt eingefügt wird'),
+  fill: fillSpec,
+  stroke: color.optional(),
+  strokeWidth: num.min(0).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+  rotation: num.optional(),
+  shadow: shadow.optional(),
+};
+
+const size = { width: num.positive(), height: num.positive() };
+
+export const toolSchemas = {
+  create_frame: z.object({ ...common, ...size, radius: num.min(0).optional(), clip: z.boolean().optional() }),
+  create_rectangle: z.object({ ...common, ...size, radius: num.min(0).optional() }),
+  create_ellipse: z.object({ ...common, ...size }),
+  create_polygon: z.object({ ...common, ...size, sides: z.number().int().min(3).max(64).default(6) }),
+  create_star: z.object({ ...common, ...size, points: z.number().int().min(3).max(64).default(5), innerRatio: z.number().min(0.05).max(0.95).default(0.45) }),
+  create_line: z.object({ name: z.string().optional(), x1: num, y1: num, x2: num, y2: num, stroke: color.optional(), strokeWidth: num.min(0).optional(), parentId: id.optional() }),
+  create_text: z.object({
+    ...common,
+    text: z.string().min(1).max(5000),
+    fontSize: num.positive().max(1000).optional(),
+    fontWeight: z.number().int().min(100).max(900).optional(),
+    fontFamily: z.string().optional(),
+    textAlign: z.enum(['left', 'center', 'right']).optional(),
+    lineHeight: num.positive().max(5).optional(),
+    letterSpacing: num.optional(),
+    color: color.optional(),
+  }),
+  create_svg: z.object({ svg: z.string().min(10).max(200000), x: num, y: num, width: num.positive().optional(), name: z.string().optional(), parentId: id.optional() }),
+  update_object: z.object({ id, props: z.record(z.string(), z.any()) }),
+  move_object: z.object({ id, x: num, y: num }),
+  resize_object: z.object({ id, width: num.positive(), height: num.positive() }),
+  delete_objects: z.object({ ids: z.array(id).min(1) }),
+  group_objects: z.object({ ids: z.array(id).min(2), name: z.string().optional() }),
+  set_color: z.object({ id, fill: fillSpec, stroke: color.optional() }),
+  set_typography: z.object({
+    id,
+    fontSize: num.positive().optional(),
+    fontWeight: z.number().int().min(100).max(900).optional(),
+    fontFamily: z.string().optional(),
+    textAlign: z.enum(['left', 'center', 'right']).optional(),
+    lineHeight: num.positive().optional(),
+    letterSpacing: num.optional(),
+    text: z.string().optional(),
+  }),
+  align_objects: z.object({ ids: z.array(id).min(1), mode: z.enum(['left', 'hcenter', 'right', 'top', 'vcenter', 'bottom']) }),
+  arrange: z.object({ ids: z.array(id).min(1), order: z.enum(['forward', 'backward', 'front', 'back']) }),
+  move_into: z.object({ ids: z.array(id).min(1), parentId: id.nullable() }),
+  select_objects: z.object({ ids: z.array(id) }),
+  create_3d_object: z.object({
+    primitive: z.enum(['box', 'sphere', 'cylinder', 'cone', 'plane', 'torus']),
+    name: z.string().optional(),
+    position: z.tuple([num, num, num]).optional(),
+    rotation: z.tuple([num, num, num]).optional().describe('Grad'),
+    scale: z.tuple([num, num, num]).optional(),
+    color: color.optional(),
+    metalness: z.number().min(0).max(1).optional(),
+    roughness: z.number().min(0).max(1).optional(),
+  }),
+  extrude_shape: z.object({ id, depth: num.positive().max(10).default(0.4) }),
+  apply_material: z.object({
+    id,
+    color: color.optional(),
+    metalness: z.number().min(0).max(1).optional(),
+    roughness: z.number().min(0).max(1).optional(),
+    emissive: color.optional(),
+    opacity: z.number().min(0).max(1).optional(),
+    wireframe: z.boolean().optional(),
+  }),
+  update_3d_object: z.object({
+    id,
+    name: z.string().optional(),
+    position: z.tuple([num, num, num]).optional(),
+    rotation: z.tuple([num, num, num]).optional().describe('Grad'),
+    scale: z.tuple([num, num, num]).optional(),
+    visible: z.boolean().optional(),
+  }),
+  delete_3d_objects: z.object({ ids: z.array(id).min(1) }),
+  set_page_background: z.object({ color }),
+} as const;
+
+export type ToolName = keyof typeof toolSchemas;
+
+export const toolDescriptions: Record<ToolName, string> = {
+  create_frame: 'Erzeugt einen Frame/Artboard (Container mit Hintergrund, schneidet Inhalte ab). Für Webseiten/App-Screens zuerst einen Frame anlegen.',
+  create_rectangle: 'Rechteck (radius für abgerundete Ecken, z. B. Buttons, Karten).',
+  create_ellipse: 'Ellipse oder Kreis.',
+  create_polygon: 'Regelmäßiges Polygon.',
+  create_star: 'Stern.',
+  create_line: 'Gerade Linie von (x1,y1) nach (x2,y2).',
+  create_text: 'Textobjekt. Breite/Höhe werden automatisch gemessen. color = Textfarbe.',
+  create_svg: 'Importiert SVG-Markup als editierbare Vektorobjekte (für Icons, Logos, Illustrationen). width skaliert das SVG.',
+  update_object: 'Ändert beliebige Eigenschaften eines Objekts (z. B. {"radius":24,"opacity":0.8,"x":10}). Für fill/stroke lieber set_color.',
+  move_object: 'Setzt die Position (x,y = linke obere Ecke).',
+  resize_object: 'Setzt die Größe.',
+  delete_objects: 'Löscht Objekte.',
+  group_objects: 'Gruppiert Objekte.',
+  set_color: 'Setzt Füllung (Farbe oder {"gradient":{angle,stops}}) und/oder Konturfarbe.',
+  set_typography: 'Ändert Schrift-Eigenschaften oder den Textinhalt eines Textobjekts.',
+  align_objects: 'Richtet Objekte aus (bei einem Objekt relativ zum übergeordneten Frame).',
+  arrange: 'Ändert die Ebenenreihenfolge.',
+  move_into: 'Verschiebt Objekte in einen Frame/eine Gruppe (parentId) oder auf die Seite (null).',
+  select_objects: 'Wählt Objekte aus, damit der Nutzer sie sieht.',
+  create_3d_object: 'Fügt der 3D-Szene einen Grundkörper hinzu (Einheiten: Meter, y nach oben, Boden bei y=0).',
+  extrude_shape: 'Wandelt eine 2D-Form (Rechteck, Ellipse, Polygon, Stern, Pfad) in ein extrudiertes 3D-Objekt um.',
+  apply_material: 'Ändert das Material eines 3D-Objekts.',
+  update_3d_object: 'Ändert Position/Rotation (Grad)/Skalierung eines 3D-Objekts.',
+  delete_3d_objects: 'Löscht 3D-Objekte.',
+  set_page_background: 'Setzt die Hintergrundfarbe der Leinwand.',
+};
+
+export interface Action {
+  tool: string;
+  args?: Record<string, unknown>;
+  ref?: string;
+}
+
+export interface ActionResult {
+  tool: string;
+  ok: boolean;
+  id?: string;
+  ref?: string;
+  message: string;
+}
+
+export interface ExecutionOutcome {
+  results: ActionResult[];
+  createdIds: string[];
+  created3dIds: string[];
+  select?: string[];
+}
+
+/** Replaces "$ref" strings (and arrays of them) with ids created earlier in the batch. */
+function resolveRefs(value: unknown, refs: Map<string, string>): unknown {
+  if (typeof value === 'string' && value.startsWith('$')) return refs.get(value.slice(1)) ?? value;
+  if (Array.isArray(value)) return value.map((v) => resolveRefs(v, refs));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveRefs(v, refs)]));
+  return value;
+}
+
+const DEG = Math.PI / 180;
+const ALLOWED_UPDATE_KEYS = new Set([
+  'name', 'x', 'y', 'width', 'height', 'rotation', 'opacity', 'visible', 'locked', 'strokeWidth', 'radius', 'sides', 'points',
+  'innerRatio', 'text', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'textAlign', 'lineHeight', 'letterSpacing',
+  'blur', 'blendMode', 'clip', 'fit', 'shadow', 'fill', 'stroke',
+]);
+
+/**
+ * Runs actions against a mutable (immer draft) document. Each action is
+ * validated individually; invalid ones are reported and skipped.
+ */
+export function executeActions(doc: NovaDocument, actions: Action[], meta: Record<string, unknown> = {}): ExecutionOutcome {
+  const page = activePage(doc);
+  const refs = new Map<string, string>();
+  const out: ExecutionOutcome = { results: [], createdIds: [], created3dIds: [] };
+
+  const needNode = (nid: string): SceneNode => {
+    const n = page.nodes[nid];
+    if (!n) throw new Error(`Objekt "${nid}" existiert nicht auf dieser Seite`);
+    return n;
+  };
+  const parentOk = (pid?: string) => {
+    if (!pid) return null;
+    const p = page.nodes[pid];
+    if (!isContainer(p)) throw new Error(`parentId "${pid}" ist kein Frame/keine Gruppe`);
+    return pid;
+  };
+  const tag = (n: SceneNode) => {
+    n.meta = { ...(n.meta ?? {}), ai: { ...meta, at: new Date().toISOString() } };
+    return n;
+  };
+  const place = (n: SceneNode, pid?: string) => {
+    addNode(page, tag(n), parentOk(pid));
+    out.createdIds.push(n.id);
+    return n.id;
+  };
+
+  for (const raw of actions) {
+    const name = raw?.tool as ToolName;
+    const schema = toolSchemas[name];
+    if (!schema) {
+      out.results.push({ tool: String(raw?.tool), ok: false, message: `Unbekanntes Werkzeug "${raw?.tool}"` });
+      continue;
+    }
+    const parsed = schema.safeParse(resolveRefs(raw.args ?? {}, refs));
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      out.results.push({ tool: name, ok: false, ref: raw.ref, message: `Ungültige Parameter: ${issue.path.join('.') || '(args)'} – ${issue.message}` });
+      continue;
+    }
+    const a: any = parsed.data;
+    try {
+      let createdId: string | undefined;
+      let message = 'ok';
+      const shapeProps = () => ({
+        name: a.name,
+        x: a.x,
+        y: a.y,
+        width: a.width,
+        height: a.height,
+        fill: toPaint(a.fill),
+        stroke: a.stroke ? { type: 'solid', color: a.stroke } : undefined,
+        strokeWidth: a.strokeWidth,
+        opacity: a.opacity,
+        rotation: a.rotation,
+        shadow: a.shadow ?? null,
+      });
+      const clean = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+      switch (name) {
+        case 'create_frame':
+          createdId = place(createNode('frame', clean({ ...shapeProps(), radius: a.radius, clip: a.clip })), a.parentId);
+          break;
+        case 'create_rectangle':
+          createdId = place(createNode('rect', clean({ ...shapeProps(), radius: a.radius })), a.parentId);
+          break;
+        case 'create_ellipse':
+          createdId = place(createNode('ellipse', clean(shapeProps())), a.parentId);
+          break;
+        case 'create_polygon':
+          createdId = place(createNode('polygon', clean({ ...shapeProps(), sides: a.sides })), a.parentId);
+          break;
+        case 'create_star':
+          createdId = place(createNode('star', clean({ ...shapeProps(), points: a.points, innerRatio: a.innerRatio })), a.parentId);
+          break;
+        case 'create_line': {
+          const x = Math.min(a.x1, a.x2);
+          const y = Math.min(a.y1, a.y2);
+          createdId = place(
+            createNode(
+              'line',
+              clean({
+                name: a.name,
+                x,
+                y,
+                width: Math.max(1, Math.abs(a.x2 - a.x1)),
+                height: Math.max(1, Math.abs(a.y2 - a.y1)),
+                x1: a.x1 - x,
+                y1: a.y1 - y,
+                x2: a.x2 - x,
+                y2: a.y2 - y,
+                stroke: a.stroke ? { type: 'solid', color: a.stroke } : undefined,
+                strokeWidth: a.strokeWidth,
+              }),
+            ),
+            a.parentId,
+          );
+          break;
+        }
+        case 'create_text': {
+          const n = createNode(
+            'text',
+            clean({
+              ...shapeProps(),
+              width: undefined,
+              height: undefined,
+              fill: a.color ? { type: 'solid', color: a.color } : toPaint(a.fill) ?? { type: 'solid', color: readableTextColor(page, parentOk(a.parentId)) },
+              text: a.text,
+              fontSize: a.fontSize,
+              fontWeight: a.fontWeight,
+              fontFamily: a.fontFamily,
+              textAlign: a.textAlign,
+              lineHeight: a.lineHeight,
+              letterSpacing: a.letterSpacing,
+            }),
+          );
+          autoSizeText(n);
+          createdId = place(n, a.parentId);
+          break;
+        }
+        case 'create_svg': {
+          const res = importSvg(a.svg, a.x, a.y, a.width);
+          if (!res.nodes.length) throw new Error('SVG enthielt keine unterstützten Elemente');
+          for (const n of res.nodes) {
+            tag(n);
+            page.nodes[n.id] = n;
+          }
+          const pid = parentOk(a.parentId);
+          let rootIds = res.rootIds;
+          for (const rid of rootIds) {
+            page.nodes[rid].parentId = pid;
+            (pid ? (page.nodes[pid] as any).children : page.rootIds).push(rid);
+          }
+          if (rootIds.length > 1) {
+            const gid = groupNodes(page, rootIds, a.name ?? 'SVG');
+            if (gid) rootIds = [gid];
+          } else if (a.name) page.nodes[rootIds[0]].name = a.name;
+          createdId = rootIds[0];
+          out.createdIds.push(createdId);
+          message = `${res.nodes.length} Vektorobjekte importiert`;
+          break;
+        }
+        case 'update_object': {
+          needNode(a.id);
+          const patch: Record<string, unknown> = {};
+          const rejected: string[] = [];
+          for (const [k, v] of Object.entries(a.props as Record<string, unknown>)) {
+            if (!ALLOWED_UPDATE_KEYS.has(k)) {
+              rejected.push(k);
+              continue;
+            }
+            if (k === 'fill' || k === 'stroke') {
+              const p = typeof v === 'object' && v && 'type' in (v as any) ? (v as Paint) : toPaint(v as any);
+              if (p) patch[k] = p;
+            } else patch[k] = v;
+          }
+          updateNode(page, a.id, patch);
+          message = rejected.length ? `aktualisiert; ignoriert: ${rejected.join(', ')}` : 'aktualisiert';
+          break;
+        }
+        case 'move_object':
+          needNode(a.id);
+          updateNode(page, a.id, { x: a.x, y: a.y });
+          break;
+        case 'resize_object':
+          needNode(a.id);
+          updateNode(page, a.id, { width: a.width, height: a.height });
+          break;
+        case 'delete_objects':
+          a.ids.forEach(needNode);
+          deleteNodes(page, a.ids);
+          message = `${a.ids.length} gelöscht`;
+          break;
+        case 'group_objects':
+          a.ids.forEach(needNode);
+          createdId = groupNodes(page, a.ids, a.name) ?? undefined;
+          break;
+        case 'set_color': {
+          const n = needNode(a.id);
+          const patch: Record<string, unknown> = {};
+          if (a.fill !== undefined) patch.fill = toPaint(a.fill);
+          if (a.stroke) {
+            patch.stroke = { type: 'solid', color: a.stroke };
+            if (!n.strokeWidth) patch.strokeWidth = 1;
+          }
+          updateNode(page, a.id, patch);
+          break;
+        }
+        case 'set_typography': {
+          const n = needNode(a.id);
+          if (n.type !== 'text') throw new Error(`"${a.id}" ist kein Textobjekt`);
+          const { id: _ignored, ...rest } = a;
+          updateNode(page, a.id, clean(rest));
+          break;
+        }
+        case 'align_objects':
+          a.ids.forEach(needNode);
+          alignNodes(page, a.ids, a.mode);
+          break;
+        case 'arrange':
+          a.ids.forEach(needNode);
+          reorder(page, a.ids, a.order);
+          break;
+        case 'move_into':
+          a.ids.forEach(needNode);
+          reparent(page, a.ids, a.parentId ? parentOk(a.parentId) : null);
+          break;
+        case 'select_objects':
+          out.select = a.ids.filter((i: string) => page.nodes[i]);
+          break;
+        case 'create_3d_object': {
+          const o = createPrimitive(a.primitive, clean({ name: a.name, position: a.position, scale: a.scale }) as any);
+          if (a.rotation) o.rotation = a.rotation.map((r: number) => r * DEG) as any;
+          if (a.color) o.material.color = a.color;
+          if (a.metalness !== undefined) o.material.metalness = a.metalness;
+          if (a.roughness !== undefined) o.material.roughness = a.roughness;
+          o.meta = { ai: meta };
+          add3D(doc, o);
+          createdId = o.id;
+          out.created3dIds.push(o.id);
+          break;
+        }
+        case 'extrude_shape': {
+          const n = needNode(a.id);
+          const o = extrudeFromNode(n, a.depth);
+          if (!o) throw new Error(`"${n.name}" lässt sich nicht extrudieren`);
+          add3D(doc, o);
+          createdId = o.id;
+          out.created3dIds.push(o.id);
+          break;
+        }
+        case 'apply_material': {
+          const o = doc.scene3d.objects[a.id];
+          if (!o) throw new Error(`3D-Objekt "${a.id}" existiert nicht`);
+          const { id: _i, ...m } = a;
+          Object.assign(o.material, clean(m));
+          break;
+        }
+        case 'update_3d_object': {
+          const o = doc.scene3d.objects[a.id];
+          if (!o) throw new Error(`3D-Objekt "${a.id}" existiert nicht`);
+          if (a.position) o.position = a.position;
+          if (a.rotation) o.rotation = a.rotation.map((r: number) => r * DEG) as any;
+          if (a.scale) o.scale = a.scale;
+          if (a.name) o.name = a.name;
+          if (a.visible !== undefined) o.visible = a.visible;
+          break;
+        }
+        case 'delete_3d_objects':
+          delete3D(doc, a.ids);
+          break;
+        case 'set_page_background':
+          page.background = a.color;
+          break;
+      }
+      if (createdId && raw.ref) refs.set(raw.ref, createdId);
+      out.results.push({ tool: name, ok: true, id: createdId, ref: raw.ref, message });
+    } catch (e: any) {
+      out.results.push({ tool: name, ok: false, ref: raw.ref, message: e?.message ?? String(e) });
+    }
+  }
+  return out;
+}
+
+// ---------- Context for the model ----------
+
+const r = (n: number) => Math.round(n * 10) / 10;
+
+function paintStr(p: Paint) {
+  return p.type === 'solid' ? p.color : p.type === 'linear' ? `gradient(${p.stops.map((s) => s.color).join('→')})` : 'none';
+}
+
+/** Compact textual description of the page, selection and 3D scene. */
+export function describeContext(doc: NovaDocument, selection: string[], visible?: { x: number; y: number; width: number; height: number }, limit = 160): string {
+  const page = activePage(doc);
+  const nodes = flatten(page);
+  const lines: string[] = [];
+  lines.push(`Seite: "${page.name}" (Hintergrund ${page.background}), ${nodes.length} Objekte.`);
+  if (visible) lines.push(`Sichtbarer Bereich: x=${r(visible.x)} y=${r(visible.y)} w=${r(visible.width)} h=${r(visible.height)}`);
+  lines.push(`Auswahl: ${selection.length ? selection.join(', ') : '(nichts)'}`);
+  lines.push('Objekte (id | typ | name | parent | x,y,w,h | füllung | extra):');
+  for (const n of nodes.slice(0, limit)) {
+    const b = n.type === 'group' ? nodeBounds(page, n) : n;
+    let extra = '';
+    if (n.type === 'text') extra = `"${n.text.slice(0, 60).replace(/\n/g, '⏎')}" ${n.fontSize}px/${n.fontWeight}`;
+    if (n.type === 'rect' || n.type === 'frame') extra = n.radius ? `radius ${n.radius}` : '';
+    if (!n.visible) extra += ' (versteckt)';
+    if (n.locked) extra += ' (gesperrt)';
+    if (selection.includes(n.id)) extra += ' [AUSGEWÄHLT]';
+    lines.push(`${n.id} | ${n.type} | ${n.name} | ${n.parentId ?? '-'} | ${r(b.x)},${r(b.y)},${r(b.width)},${r(b.height)} | ${paintStr(n.fill)} | ${extra}`.trim());
+  }
+  if (nodes.length > limit) lines.push(`… ${nodes.length - limit} weitere Objekte ausgelassen`);
+  const objs = doc.scene3d.order.map((i) => doc.scene3d.objects[i]).filter(Boolean);
+  if (objs.length) {
+    lines.push('3D-Objekte (id | art | name | position | farbe):');
+    for (const o of objs) lines.push(`${o.id} | ${o.kind === 'primitive' ? o.primitive : o.kind} | ${o.name} | ${o.position.map(r).join(',')} | ${o.material.color}`);
+  }
+  return lines.join('\n');
+}
+
+export function toolCatalog(): string {
+  return (Object.keys(toolSchemas) as ToolName[])
+    .map((k) => {
+      const js = z.toJSONSchema(toolSchemas[k], { io: 'input', unrepresentable: 'any' }) as any;
+      const props = Object.entries(js.properties ?? {})
+        .map(([p, s]: [string, any]) => `${p}${(js.required ?? []).includes(p) ? '' : '?'}: ${schemaType(s)}`)
+        .join(', ');
+      return `- ${k}(${props}) — ${toolDescriptions[k]}`;
+    })
+    .join('\n');
+}
+
+function schemaType(s: any): string {
+  if (!s) return 'any';
+  if (s.enum) return s.enum.map((e: string) => JSON.stringify(e)).join('|');
+  if (s.anyOf) return s.anyOf.map(schemaType).join(' | ');
+  if (s.type === 'array') return s.prefixItems ? `[${s.prefixItems.map(schemaType).join(',')}]` : `${schemaType(s.items)}[]`;
+  if (s.type === 'object') return s.properties ? `{${Object.keys(s.properties).join(',')}}` : 'object';
+  if (s.type === 'integer') return 'int';
+  return s.type ?? 'any';
+}
+
+export const newRef = () => uid('ref');

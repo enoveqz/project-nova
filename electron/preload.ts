@@ -1,0 +1,32 @@
+// Minimal, explicit bridge between the sandboxed renderer and the main process.
+import { contextBridge, ipcRenderer } from 'electron';
+
+const on = (channel: string, cb: (...args: any[]) => void) => {
+  const h = (_e: unknown, ...args: any[]) => cb(...args);
+  ipcRenderer.on(channel, h);
+  return () => ipcRenderer.removeListener(channel, h);
+};
+
+contextBridge.exposeInMainWorld('nova', {
+  isElectron: true,
+  openProject: () => ipcRenderer.invoke('project:open'),
+  openPath: (p: string) => ipcRenderer.invoke('project:openPath', p),
+  saveProject: (content: string, path: string | null, saveAs: boolean) => ipcRenderer.invoke('project:save', content, path, saveAs),
+  saveFile: (data: string, name: string, encoding: 'utf8' | 'base64') => ipcRenderer.invoke('file:save', data, name, encoding),
+  exportPdf: (svg: string, w: number, h: number, name: string) => ipcRenderer.invoke('file:exportPdf', svg, w, h, name),
+  autosave: (content: string) => ipcRenderer.invoke('autosave:write', content),
+  loadAutosave: () => ipcRenderer.invoke('autosave:read'),
+  recent: () => ipcRenderer.invoke('recent:list'),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  setSettings: (s: unknown) => ipcRenderer.invoke('settings:set', s),
+  hardware: () => ipcRenderer.invoke('system:hardware'),
+  aiStream: (reqId: string, system: string, messages: unknown[]) => ipcRenderer.invoke('ai:stream', reqId, system, messages),
+  aiAbort: (reqId: string) => ipcRenderer.send('ai:abort', reqId),
+  onAiChunk: (cb: (reqId: string, t: string) => void) => on('ai:chunk', cb),
+  aiListModels: () => ipcRenderer.invoke('ai:models'),
+  aiPull: (reqId: string, model: string) => ipcRenderer.invoke('ai:pull', reqId, model),
+  onAiPull: (cb: (reqId: string, p: unknown) => void) => on('ai:pull', cb),
+  setTitle: (t: string) => ipcRenderer.send('window:title', t),
+  notify: (title: string, body: string) => ipcRenderer.send('notify', title, body),
+  onMenu: (cb: (cmd: string) => void) => on('menu', cb),
+});

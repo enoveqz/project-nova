@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-electron/
+release/
+e2e-output/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

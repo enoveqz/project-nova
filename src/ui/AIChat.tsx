@@ -1,0 +1,348 @@
+import { useEffect, useRef, useState } from 'react';
+import { runAgent, visibleText } from '../ai/agent';
+import type { ChatMessage } from '../ai/providers';
+import { PROVIDER_DEFAULTS } from '../ai/providers';
+import { describeContext, executeActions, type ActionResult } from '../ai/tools';
+import { readAsDataUrl, aiStream, getSettings, saveSettings, type AISettings } from '../platform';
+import { useEditor } from '../store/editor';
+import { importImageFile } from './actions';
+import { Icon } from './icons';
+
+interface UiMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  results?: ActionResult[];
+  streaming?: boolean;
+  error?: boolean;
+  attachments?: { name: string; preview?: string }[];
+}
+
+const SUGGESTIONS = [
+  'Erstelle eine Premium-Landingpage für ein futuristisches Architekturstudio: dunkle Farben, große Typografie, minimalistisches Layout.',
+  'Mach die Überschrift größer und die Buttons runder.',
+  'Erstelle ein minimalistisches Logo für „Nova Labs“ als SVG.',
+  'Schlage eine Farbpalette mit 5 Farben für eine Wellness-App vor und lege sie als Farbfelder an.',
+  'Baue eine 3D-Szene mit einem metallischen Torus auf einem Sockel.',
+];
+
+export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const open = useEditor((s) => s.chatOpen);
+  const [pos, setPos] = useState(() => ({ x: Math.max(16, window.innerWidth - 300 - 380 - 16), y: 120 }));
+  const [size, setSize] = useState(() => ({ w: 380, h: Math.max(320, Math.min(480, window.innerHeight - 120 - 110)) }));
+  const [minimized, setMinimized] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [history, setHistory] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [settings, setSettings] = useState<AISettings | null>(null);
+  const [attachments, setAttachments] = useState<File[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    getSettings().then(setSettings);
+    const onFocus = () => getSettings().then(setSettings);
+    window.addEventListener('nova:settings-changed', onFocus);
+    return () => window.removeEventListener('nova:settings-changed', onFocus);
+  }, []);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [messages]);
+
+  // Keep the window inside the viewport on resize.
+  useEffect(() => {
+    const fit = () => setPos((p) => ({ x: Math.min(Math.max(8, p.x), window.innerWidth - 120), y: Math.min(Math.max(48, p.y), window.innerHeight - 60) }));
+    window.addEventListener('resize', fit);
+    fit();
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+
+  if (!open) return null;
+
+  const startDrag = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button,select,input')) return;
+    e.preventDefault();
+    const sx = e.clientX - pos.x;
+    const sy = e.clientY - pos.y;
+    const move = (ev: PointerEvent) => setPos({ x: Math.min(Math.max(0, ev.clientX - sx), window.innerWidth - 120), y: Math.min(Math.max(40, ev.clientY - sy), window.innerHeight - 48) });
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sx = e.clientX,
+      sy = e.clientY,
+      w0 = size.w,
+      h0 = size.h;
+    const move = (ev: PointerEvent) => setSize({ w: Math.max(320, w0 + ev.clientX - sx), h: Math.max(280, h0 + ev.clientY - sy) });
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const providerLabel = settings ? `${PROVIDER_DEFAULTS[settings.active].label.split(' (')[0]} · ${settings.providers[settings.active].model}` : '…';
+
+  const send = async (text: string) => {
+    const req = text.trim();
+    if (!req || busy) return;
+    setInput('');
+    const files = attachments;
+    setAttachments([]);
+    const s = useEditor.getState();
+
+    // Image attachments are placed on the canvas so the assistant can lay them out.
+    const attachNotes: string[] = [];
+    const attachUi: UiMessage['attachments'] = [];
+    for (const f of files) {
+      if (f.type.startsWith('image/') || f.name.endsWith('.svg')) {
+        const before = new Set(Object.keys(s.doc.pages.find((p) => p.id === s.doc.activePageId)!.nodes));
+        await importImageFile(f);
+        const page = useEditor.getState().doc.pages.find((p) => p.id === useEditor.getState().doc.activePageId)!;
+        const added = Object.keys(page.nodes).filter((k) => !before.has(k));
+        attachNotes.push(`Der Nutzer hat "${f.name}" angehängt; es liegt als Objekt ${added.join(', ')} auf der Leinwand.`);
+        attachUi.push({ name: f.name, preview: f.type.startsWith('image/') ? await readAsDataUrl(f) : undefined });
+      } else if (f.type.startsWith('text/') || /\.(txt|md|json|csv|svg)$/i.test(f.name)) {
+        const content = (await f.text()).slice(0, 20000);
+        attachNotes.push(`Angehängte Datei "${f.name}":\n${content}`);
+        attachUi.push({ name: f.name });
+      }
+    }
+    const fullReq = attachNotes.length ? `${req}\n\n${attachNotes.join('\n\n')}` : req;
+
+    const userMsg: UiMessage = { id: crypto.randomUUID(), role: 'user', text: req, attachments: attachUi };
+    const asstId = crypto.randomUUID();
+    setMessages((m) => [...m, userMsg, { id: asstId, role: 'assistant', text: '', streaming: true }]);
+    setBusy(true);
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const model = settings ? settings.providers[settings.active].model : '';
+    let roundIds: Record<number, string> = { 0: asstId };
+
+    try {
+      const newHistory = await runAgent(
+        { stream: aiStream },
+        history,
+        fullReq,
+        {
+          context: () => {
+            const st = useEditor.getState();
+            const el = document.querySelector('.canvas-root') as HTMLElement | null;
+            const vp = st.viewport;
+            const visible = el ? { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, width: el.clientWidth / vp.zoom, height: el.clientHeight / vp.zoom } : undefined;
+            return describeContext(st.doc, st.selection, visible);
+          },
+          execute: (actions) => {
+            const st = useEditor.getState();
+            let outcome: ReturnType<typeof executeActions> | null = null;
+            st.apply(`KI: ${req.slice(0, 40)}`, (d) => {
+              outcome = executeActions(d, actions, { prompt: req.slice(0, 500), model });
+            });
+            const o = outcome as ReturnType<typeof executeActions> | null;
+            if (!o) return [];
+            if (o.select) st.setSelection(o.select);
+            else if (o.createdIds.length) st.setSelection(o.createdIds.filter((id) => !useEditor.getState().doc.pages.some((p) => p.nodes[id]?.parentId && o.createdIds.includes(p.nodes[id].parentId!))));
+            if (o.created3dIds.length && !o.createdIds.length) {
+              st.setMode('3d');
+              st.setSelection3d(o.created3dIds);
+            }
+            return o.results;
+          },
+          onAssistantText: (text, round) => {
+            if (!roundIds[round]) {
+              roundIds = { ...roundIds, [round]: crypto.randomUUID() };
+              setMessages((m) => [...m, { id: roundIds[round], role: 'assistant', text: '', streaming: true }]);
+            }
+            const id = roundIds[round];
+            setMessages((m) => m.map((x) => (x.id === id ? { ...x, text } : x)));
+          },
+          onResults: (results, round) => {
+            const id = roundIds[round];
+            setMessages((m) => m.map((x) => (x.id === id ? { ...x, results, streaming: false } : x)));
+          },
+        },
+        ac.signal,
+      );
+      setHistory(newHistory.slice(-20));
+      if (document.hidden || !document.hasFocus()) window.nova?.notify('NOVA', 'Der KI-Assistent ist fertig.');
+    } catch (e: any) {
+      if (!ac.signal.aborted) {
+        const msg = e?.message ?? String(e);
+        setMessages((m) => [...m, { id: crypto.randomUUID(), role: 'system', text: msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), error: true }]);
+      }
+    } finally {
+      setMessages((m) => m.map((x) => (x.streaming ? { ...x, streaming: false } : x)));
+      setBusy(false);
+      abortRef.current = null;
+    }
+  };
+
+  const style: React.CSSProperties = maximized
+    ? { left: 24, top: 64, width: window.innerWidth - 48, height: window.innerHeight - 88 }
+    : { left: pos.x, top: pos.y, width: size.w, height: minimized ? 'auto' : size.h };
+
+  return (
+    <div className={`ai-chat glass ${minimized ? 'min' : ''}`} style={style} role="dialog" aria-label="KI-Assistent" onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="ai-head" onPointerDown={startDrag} onDoubleClick={() => setMaximized((m) => !m)}>
+        <span className="ai-orb" data-busy={busy} />
+        <div className="ai-title">
+          <b>NOVA Assistent</b>
+          <button className="ai-model" onClick={onOpenSettings} title="Modell wählen">
+            {providerLabel} <Icon name="chevronDown" size={11} />
+          </button>
+        </div>
+        <div className="ai-head-actions">
+          {settings && (
+            <select
+              className="select tiny"
+              value={settings.active}
+              title="Anbieter wechseln"
+              onChange={async (e) => {
+                const next = await saveSettings({ ...settings, active: e.target.value as any });
+                setSettings(next);
+              }}
+            >
+              <option value="ollama">Lokal (Ollama)</option>
+              <option value="openai">Lokal/Server (OpenAI-API)</option>
+              <option value="anthropic">Cloud (Claude)</option>
+            </select>
+          )}
+          <button className="icon-btn" onClick={() => { setMinimized(!minimized); setMaximized(false); }} title={minimized ? 'Wiederherstellen' : 'Minimieren'}>
+            <Icon name="minimize" size={14} />
+          </button>
+          <button className="icon-btn" onClick={() => { setMaximized(!maximized); setMinimized(false); }} title={maximized ? 'Verkleinern' : 'Maximieren'}>
+            <Icon name={maximized ? 'restore' : 'maximize'} size={13} />
+          </button>
+          <button className="icon-btn" onClick={() => useEditor.getState().toggle('chatOpen')} title="Schließen (Strg+J)">
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      </div>
+      {!minimized && (
+        <>
+          <div className="ai-messages" ref={listRef}>
+            {!messages.length && (
+              <div className="ai-welcome">
+                <p>Beschreibe, was du gestalten möchtest. Ich erstelle echte, editierbare Objekte auf der Leinwand und kann Bestehendes gezielt ändern, zum Beispiel die aktuelle Auswahl.</p>
+                <div className="ai-suggestions">
+                  {SUGGESTIONS.map((s) => (
+                    <button key={s} onClick={() => send(s)}>{s}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {messages.map((m) => (
+              <MessageView key={m.id} m={m} onOpenSettings={onOpenSettings} />
+            ))}
+          </div>
+          {!!attachments.length && (
+            <div className="ai-attachments">
+              {attachments.map((f, i) => (
+                <span key={i} className="chip">
+                  {f.name}
+                  <button onClick={() => setAttachments(attachments.filter((_, j) => j !== i))}><Icon name="close" size={10} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          <form
+            className="ai-input"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(input);
+            }}
+          >
+            <label className="icon-btn" title="Datei anhängen (Bilder, SVG, Text)">
+              <Icon name="attach" size={15} />
+              <input type="file" multiple hidden accept="image/*,.svg,.txt,.md,.json,.csv" onChange={(e) => setAttachments([...attachments, ...Array.from(e.target.files ?? [])])} />
+            </label>
+            <textarea
+              value={input}
+              placeholder={useEditor.getState().selection.length ? 'Was soll mit der Auswahl passieren?' : 'Was möchtest du erstellen?'}
+              rows={2}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  send(input);
+                }
+              }}
+            />
+            {busy ? (
+              <button type="button" className="send-btn stop" onClick={() => abortRef.current?.abort()} title="Stoppen">
+                <Icon name="stop" size={14} />
+              </button>
+            ) : (
+              <button type="submit" className="send-btn" disabled={!input.trim()} title="Senden (Enter)">
+                <Icon name="send" size={15} />
+              </button>
+            )}
+          </form>
+          <div className="ai-resize" onPointerDown={startResize} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () => void }) {
+  const [showResults, setShowResults] = useState(false);
+  if (m.role === 'system')
+    return (
+      <div className="msg system error">
+        <Icon name="alert" size={14} />
+        <div>
+          <p>{m.text}</p>
+          <button className="link" onClick={onOpenSettings}>KI-Einstellungen öffnen</button>
+        </div>
+      </div>
+    );
+  if (m.role === 'user')
+    return (
+      <div className="msg user">
+        {m.attachments?.map((a) => (a.preview ? <img key={a.name} src={a.preview} alt={a.name} className="msg-thumb" /> : <span key={a.name} className="chip">{a.name}</span>))}
+        <p>{m.text}</p>
+      </div>
+    );
+  const text = visibleText(m.text);
+  const planning = m.streaming && /```(nova|json)/.test(m.text);
+  const ok = m.results?.filter((r) => r.ok).length ?? 0;
+  const failed = m.results?.filter((r) => !r.ok).length ?? 0;
+  return (
+    <div className="msg assistant">
+      {text ? <p>{text}</p> : m.streaming ? <p className="typing"><span /><span /><span /></p> : null}
+      {planning && (
+        <div className="agent-activity">
+          <span className="spinner" /> Plane Änderungen am Projekt…
+        </div>
+      )}
+      {m.results && m.results.length > 0 && (
+        <div className={`agent-activity done ${failed ? 'warn' : ''}`}>
+          <button className="link" onClick={() => setShowResults(!showResults)}>
+            <Icon name={failed ? 'alert' : 'check'} size={13} /> {ok} Aktion{ok === 1 ? '' : 'en'} ausgeführt{failed ? `, ${failed} fehlgeschlagen` : ''} · Strg+Z macht alles rückgängig
+          </button>
+          {showResults && (
+            <ul className="results">
+              {m.results.map((r, i) => (
+                <li key={i} className={r.ok ? 'ok' : 'fail'}>
+                  <code>{r.tool}</code> {r.message !== 'ok' && r.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
