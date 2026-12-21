@@ -21,6 +21,9 @@ window.__novaTest = {
     return results;
   },
   zoomToFit: () => zoomToFit(),
+  load: (text: string) => useEditor.getState().loadDocument(parseDocument(text)),
+  showPage: (i: number) =>
+    useEditor.setState((st) => ({ doc: { ...st.doc, activePageId: st.doc.pages[i]?.id ?? st.doc.activePageId }, selection: [] })),
   roundTrip: () => {
     const d = useEditor.getState().doc;
     const back = parseDocument(serializeDocument(d));

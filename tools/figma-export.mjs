@@ -2,7 +2,7 @@
 // Downloads every page of the given Figma files (or of a whole Figma project) as SVG,
 // one file per top-level node, plus a manifest.json with names and positions.
 // Usage: FIGMA_TOKEN=... node tools/figma-export.mjs --project <projectId> --out <dir>
-//        FIGMA_TOKEN=... node tools/figma-export.mjs --file <fileKey> [--file ...] --out <dir>
+//        FIGMA_TOKEN=... node tools/figma-export.mjs --file <fileKey>[=Name] [--file ...] --out <dir>
 // The token is read from the environment only and is never written to disk.
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -43,7 +43,10 @@ async function download(url, tries = 4) {
 
 const safe = (s) => s.replace(/[\\/:*?"<>|\n\r\t]+/g, '_').trim().slice(0, 80) || 'unbenannt';
 
-let files = opt('--file').map((key) => ({ key, name: key }));
+let files = opt('--file').map((v) => {
+  const [key, ...rest] = v.split('=');
+  return { key, name: rest.join('=') || key };
+});
 for (const pid of opt('--project')) {
   const r = await api(`/v1/projects/${pid}/files`);
   files.push(...r.files.map((f) => ({ key: f.key, name: f.name })));
@@ -81,6 +84,7 @@ for (const f of files) {
         p.nodes.push(entry);
       }
       process.stdout.write(`  ${page.name}: ${Math.min(i + 25, nodes.length)}/${nodes.length}\n`);
+      await writeFile(join(dir, 'manifest.partial.json'), JSON.stringify(manifest, null, 2));
     }
   }
   await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));

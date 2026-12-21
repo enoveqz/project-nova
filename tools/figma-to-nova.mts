@@ -2,8 +2,8 @@
 // Every Figma page becomes a NOVA page; every top-level Figma node keeps its position
 // and becomes an editable frame (frames/sections/components) or group with vector content.
 // Usage: npx tsx tools/figma-to-nova.mts <exportDir> <out.nova>
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { JSDOM } from 'jsdom';
 
 const dom = new JSDOM('');
@@ -14,7 +14,29 @@ const { serializeDocument } = await import('../src/core/serialize');
 const { importSvg } = await import('../src/core/svgImport');
 
 const [dir, outFile] = process.argv.slice(2);
-const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+// Use the manifest when present; otherwise lay out the SVG files found per page folder in a grid.
+const readManifest = () => {
+  for (const f of ['manifest.json', 'manifest.partial.json']) if (existsSync(join(dir, f))) return JSON.parse(readFileSync(join(dir, f), 'utf8'));
+  const pages = readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      let x = 0, y = 0, rowH = 0;
+      const files = readdirSync(join(dir, d.name)).filter((f) => f.endsWith('.svg')).sort();
+      const nodes = files.map((f, i) => {
+        const head = readFileSync(join(dir, d.name, f), 'utf8').slice(0, 400);
+        const w = parseFloat(/width="([\d.]+)/.exec(head)?.[1] ?? '400');
+        const h = parseFloat(/height="([\d.]+)/.exec(head)?.[1] ?? '300');
+        if (i && i % 8 === 0) { x = 0; y += rowH + 200; rowH = 0; }
+        const box = { x, y, width: w, height: h };
+        x += w + 200; rowH = Math.max(rowH, h);
+        return { id: String(i), name: f.replace(/__.*$/, '').replace(/\.svg$/, ''), type: 'FRAME', box, file: `${d.name}/${f}` };
+      });
+      return { name: d.name.replace(/_ /g, ': '), nodes };
+    })
+    .filter((p) => p.nodes.length);
+  return { name: basename(dir), pages };
+};
+const manifest = readManifest();
 const doc = createDocument(manifest.name);
 doc.pages = [];
 const hex = (c?: { r: number; g: number; b: number }) =>
