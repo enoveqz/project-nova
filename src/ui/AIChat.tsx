@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { APP_TOOLS, runAgent, visibleText, type McpToolRef } from '../ai/agent';
+import { APP_TOOLS, parseActions, runAgent, visibleText, type McpToolRef } from '../ai/agent';
+import { activityLabel, isAgentTool, runAgentTool } from '../ai/agentTools';
+import { diffDocuments, userChangesNote } from '../ai/diff';
+import type { NovaDocument } from '../core/types';
 import type { ChatMessage } from '../ai/providers';
 import { PROVIDER_DEFAULTS } from '../ai/providers';
 import { describeContext, executeActions, type ActionResult } from '../ai/tools';
-import { bridge, readAsDataUrl, aiStream, getSettings, saveSettings, type AISettings } from '../platform';
-import { loadPrefs, remember, updatePrefs } from './prefs';
+import { bridge, readAsDataUrl, aiStream, getProfile, getSettings, saveSettings, updateProfile, webFetch, webSearch, type AISettings } from '../platform';
+import { loadPrefs, migrateMemoryToProfile, remember, updatePrefs } from './prefs';
 import { Markdown } from './Markdown';
 import { useEditor } from '../store/editor';
 import { importImageFile } from './actions';
@@ -43,6 +46,8 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
   const [settings, setSettings] = useState<AISettings | null>(null);
   const [attachments, setAttachments] = useState<File[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  // Document at the end of the assistant's last turn: the base for "what did the user change?".
+  const snapshotRef = useRef<NovaDocument | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   // Library: each chat keeps its own conversation (loaded on switch, saved after each send).
@@ -144,6 +149,8 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
     const files = attachments;
     setAttachments([]);
     const s = useEditor.getState();
+    // Status quo: the user's own edits since the last answer (before attachments are placed).
+    const userChanges = userChangesNote(diffDocuments(snapshotRef.current, s.doc));
 
     // Image attachments are placed on the canvas so the assistant can lay them out.
     const attachNotes: string[] = [];
@@ -189,11 +196,16 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
           },
           execute: async (all) => {
             const extra: ActionResult[] = [];
+            // Agent tools: internet (read-only) and the self-improving profile.
+            const { profile } = await getProfile();
+            for (const a of all.filter(isAgentTool)) {
+              extra.push(await runAgentTool(a, { webEnabled: profile.tools.web, webSearch, webFetch, updateProfile }));
+            }
             // App tools: NOVA adapts its own look and memory.
             for (const a of all.filter((x) => (APP_TOOLS as readonly string[]).includes(x.tool))) {
               if (a.tool === 'remember' && typeof a.args?.note === 'string') {
-                remember(a.args.note);
-                extra.push({ tool: a.tool, ok: true, message: 'gemerkt' });
+                const added = await remember(a.args.note).catch(() => false);
+                extra.push({ tool: a.tool, ok: true, message: added ? 'gemerkt' : 'war schon gemerkt' });
               } else if (a.tool === 'set_ui') {
                 const changed = updatePrefs(a.args ?? {});
                 extra.push({ tool: a.tool, ok: changed.length > 0, message: changed.length ? changed.join(', ') : 'keine gültigen Werte' });
@@ -212,7 +224,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
                 extra.push({ tool: a.tool, ok: false, message: String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') });
               }
             }
-            const actions = all.filter((x) => !x.tool.startsWith('mcp.') && !(APP_TOOLS as readonly string[]).includes(x.tool));
+            const actions = all.filter((x) => !x.tool.startsWith('mcp.') && !isAgentTool(x) && !(APP_TOOLS as readonly string[]).includes(x.tool));
             if (!actions.length) return extra;
             const st = useEditor.getState();
             let outcome: ReturnType<typeof executeActions> | null = null;
@@ -237,14 +249,15 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
             const id = roundIds[round];
             setMessages((m) => m.map((x) => (x.id === id ? { ...x, text } : x)));
           },
+          refreshExtras: promptExtras,
           onResults: (results, round) => {
             const id = roundIds[round];
             setMessages((m) => m.map((x) => (x.id === id ? { ...x, results, streaming: false } : x)));
           },
         },
         ac.signal,
-        5,
-        await promptExtras(),
+        6,
+        { ...(await promptExtras()), userChanges },
       );
       setHistory(newHistory.slice(-20));
       if (document.hidden || !document.hasFocus()) window.nova?.notify('NOVA', 'Der KI-Assistent ist fertig.');
@@ -255,6 +268,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
       }
     } finally {
       setMessages((m) => m.map((x) => (x.streaming ? { ...x, streaming: false } : x)));
+      snapshotRef.current = useEditor.getState().doc;
       setBusy(false);
       abortRef.current = null;
     }
@@ -351,8 +365,10 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
   );
 }
 
-/** Tools of connected MCP servers and the user's memory, for the system prompt. */
+/** Agent profile and tools of connected MCP servers, for the system prompt. */
 async function promptExtras() {
+  await migrateMemoryToProfile().catch(() => undefined);
+  const { profile } = await getProfile();
   let mcpTools: McpToolRef[] = [];
   try {
     const st = (await bridge()?.mcpStatus()) ?? [];
@@ -360,7 +376,7 @@ async function promptExtras() {
   } catch {
     /* no MCP */
   }
-  return { mcpTools, memory: loadPrefs().memory };
+  return { mcpTools, profile };
 }
 
 function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () => void }) {
@@ -384,6 +400,9 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
     );
   const text = visibleText(m.text);
   const planning = m.streaming && /```(nova|json)/.test(m.text);
+  // Compact activity line: "Sucht im Web …", "Liest … ", or the default planning label.
+  const activity = planning ? [...new Set(parseActions(m.text).actions.map(activityLabel))].join(' · ') || 'Plant Änderungen am Projekt …' : '';
+  const docResults = m.results?.some((r) => !isAgentTool(r) && !r.tool.startsWith('mcp.') && !(APP_TOOLS as readonly string[]).includes(r.tool));
   const ok = m.results?.filter((r) => r.ok).length ?? 0;
   const failed = m.results?.filter((r) => !r.ok).length ?? 0;
   return (
@@ -391,13 +410,16 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
       {text ? <Markdown text={text} /> : m.streaming ? <p className="typing"><span /><span /><span /></p> : null}
       {planning && (
         <div className="agent-activity">
-          <span className="spinner" /> Plane Änderungen am Projekt…
+          <span className="spinner" /> {activity}
         </div>
       )}
       {m.results && m.results.length > 0 && (
         <div className={`agent-activity done ${failed ? 'warn' : ''}`}>
           <button className="link" onClick={() => setShowResults(!showResults)}>
-            <Icon name={failed ? 'alert' : 'check'} size={13} /> {ok} Aktion{ok === 1 ? '' : 'en'} ausgeführt{failed ? `, ${failed} fehlgeschlagen` : ''} · Strg+Z macht alles rückgängig
+            <Icon name={failed ? 'alert' : 'check'} size={13} />{' '}
+            {docResults
+              ? `${ok} Aktion${ok === 1 ? '' : 'en'} ausgeführt${failed ? `, ${failed} fehlgeschlagen` : ''} · Strg+Z macht alles rückgängig`
+              : m.results.map((r) => r.message).join(' · ').slice(0, 140)}
           </button>
           {showResults && (
             <ul className="results">

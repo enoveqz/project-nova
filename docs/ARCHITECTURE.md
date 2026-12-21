@@ -61,6 +61,10 @@ Jede Änderung läuft über `apply(label, fn)`. Dank immer ist jeder Schritt ein
    ````
 4. `executeActions` löst `$ref`-Verweise auf, validiert jede Aktion einzeln und führt alle Aktionen als **einen** Undo-Schritt aus. Ungültige Aktionen werden übersprungen und gemeldet.
 5. Bei Fehlern bekommt das Modell eine Reparatur-Runde mit den Fehlermeldungen.
+6. **Chat zuerst:** Der Systemprompt (`agent.ts`) macht das Modell zuerst zum normalen, knappen Chat-Assistenten; einen `nova`-Block gibt es nur bei klaren Gestaltungs-/Änderungswünschen. „Mega-Prompt“-Anfragen bekommen einen Hinweis im Nutzer-Turn.
+7. **Status quo** (`diff.ts`): Vor jeder Anfrage wird der Stand am Ende der letzten Antwort mit dem aktuellen Dokument verglichen; Handänderungen des Nutzers stehen als „ÄNDERUNGEN DES NUTZERS …“ im Turn (max. 25 Zeilen).
+8. **Agenten-Werkzeuge** (`agentTools.ts`): `web_search`/`web_fetch` (Hauptprozess, `electron/web.ts`, nur lesend: http(s), keine lokalen/privaten Adressen auch nach DNS und Weiterleitungen, 15 s, 2 MB, ~6000 Zeichen) und `update_profile`. Ihre Ausgaben gehen zurück an das Modell (bis zu 6 Runden, eine Reparatur-Runde).
+9. **Agenten-Profil** (`profile.ts`, `electron/profile.ts`): `agent-profile.json` im userData-Ordner (zod-validiert, auch im Hauptprozess), Verlauf der letzten 20 Versionen in `profile-history.json`, Rückgängig in den Einstellungen. Persona/Regeln/Vorlieben fließen in den Systemprompt, `model` (temperature, num_ctx, think) in die Anbieter-Requests, `tools` schaltet Internet/MCP. `remember` schreibt in `stylePreferences`.
 
 Anbieter (`providers.ts`): Ollama (NDJSON-Streaming), OpenAI-kompatibel (SSE), Anthropic (offizielles SDK, `claude-opus-5-5`, Fallback-Beta, Behandlung von `refusal`). In Electron laufen alle Requests im Hauptprozess, damit Schlüssel nie im Renderer liegen.
 
@@ -68,6 +72,7 @@ Anbieter (`providers.ts`): Ollama (NDJSON-Streaming), OpenAI-kompatibel (SSE), A
 
 - `contextIsolation`, `sandbox`, keine `nodeIntegration`, strikte CSP, Navigation blockiert, externe Links nur `https` im Systembrowser.
 - Die KI kann nur die typisierten Tools aufrufen; kein `eval`, keine Dateisystem- oder Netzwerkzugriffe.
+- Die KI kann nur typisierte Tools aufrufen; kein `eval`, kein Dateisystemzugriff, kein Programmcode. Netzwerk nur lesend über `web_search`/`web_fetch` im Hauptprozess (abschaltbar, dort erzwungen).
 - SVG-Import parst nur Geometrie und Text; Skripte und externe Ressourcen werden ignoriert.
 
 ## App-Shell und Bibliothek (NOVA 2)

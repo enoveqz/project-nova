@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { PROVIDER_DEFAULTS, RECOMMENDED_LOCAL_MODELS, recommendLocalModel, type ModelInfo, type ProviderKind } from '../ai/providers';
-import { aiListModels, aiPull, bridge, getSettings, hardwareInfo, isElectron, saveSettings, type AISettings, type HardwareInfo, type McpServerStatus } from '../platform';
-import { loadPrefs, updatePrefs } from './prefs';
+import { aiListModels, aiPull, bridge, getProfile, getSettings, hardwareInfo, isElectron, saveProfile, saveSettings, undoProfile, type AISettings, type HardwareInfo, type McpServerStatus } from '../platform';
+import { validateProfile, type AgentProfile } from '../ai/profile';
+import { loadPrefs, migrateMemoryToProfile, updatePrefs } from './prefs';
 import { useEditor } from '../store/editor';
 import { exportAs, type ExportFormat } from './actions';
 import { Icon } from './icons';
@@ -223,6 +224,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
+          <AgentProfileSection />
           <AssistantSection />
           {isElectron() && <McpSection />}
 
@@ -328,20 +330,83 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
 const clean = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-/** The assistant's standing instructions and the app's look (also changeable by chat). */
+/**
+ * The self-improving agent profile: persona, rules, preferences, model params
+ * and tool switches as validated JSON, with undo (last 20 versions).
+ */
+function AgentProfileSection() {
+  const [profile, setProfile] = useState<AgentProfile | null>(null);
+  const [versions, setVersions] = useState(0);
+  const [text, setText] = useState('');
+  const [note, setNote] = useState<string | null>(null);
+  const load = async () => {
+    await migrateMemoryToProfile().catch(() => undefined);
+    const r = await getProfile();
+    setProfile(r.profile);
+    setVersions(r.versions);
+    setText(JSON.stringify(r.profile, null, 2));
+  };
+  useEffect(() => {
+    load();
+    const on = () => load();
+    window.addEventListener('nova:profile-changed', on);
+    return () => window.removeEventListener('nova:profile-changed', on);
+  }, []);
+  let parseError: string | null = null;
+  try {
+    const v = validateProfile(JSON.parse(text || '{}'));
+    if (!v.ok) parseError = v.error;
+  } catch (e: any) {
+    parseError = `Kein gültiges JSON (${e.message})`;
+  }
+  const dirty = !!profile && text !== JSON.stringify(profile, null, 2);
+  const run = async (f: () => Promise<unknown>, ok: string) => {
+    try {
+      await f();
+      await load();
+      setNote(`✓ ${ok}`);
+    } catch (e) {
+      setNote(`✗ ${clean(e)}`);
+    }
+  };
+  if (!profile) return null;
+  return (
+    <>
+      <div className="section-title" style={{ marginTop: 18 }}>Agenten-Profil</div>
+      <p className="muted small">Persönlichkeit, Regeln, Vorlieben und Modell-Parameter. Der Assistent darf es selbst verbessern, wenn du ihn darum bittest („Optimier dich …“), aber nie Programmcode ändern.</p>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '6px 0 10px' }}>
+        <input
+          type="checkbox"
+          checked={profile.tools.web}
+          onChange={(e) => run(() => saveProfile({ ...profile, tools: { ...profile.tools, web: e.target.checked } }, e.target.checked ? 'Internet an' : 'Internet aus'), e.target.checked ? 'Internetzugriff an' : 'Internetzugriff aus')}
+        />{' '}
+        Internetzugriff (Websuche und Seiten lesen, nur lesend)
+      </label>
+      <textarea className="settings-textarea" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }} spellCheck={false} rows={12} value={text} onChange={(e) => setText(e.target.value)} aria-label="Agenten-Profil (JSON)" />
+      {parseError && <p className="error-text small">{parseError}</p>}
+      <div className="modal-foot left">
+        <button disabled={!dirty || !!parseError} onClick={() => run(() => saveProfile(JSON.parse(text), 'Einstellungen'), 'Profil gespeichert')}>
+          Profil speichern
+        </button>
+        <button disabled={!versions} onClick={() => run(() => undoProfile(), 'Letzte Änderung zurückgenommen')} title={`${versions} frühere Version${versions === 1 ? '' : 'en'}`}>
+          Rückgängig
+        </button>
+        {dirty && <button className="ghost" onClick={() => setText(JSON.stringify(profile, null, 2))}>Verwerfen</button>}
+      </div>
+      {note && <p className={note.startsWith('✗') ? 'error-text small' : 'ok-text small'}>{note}</p>}
+    </>
+  );
+}
+
+/** The app's look (also changeable by chat). */
 function AssistantSection() {
-  const [memory, setMemory] = useState(() => loadPrefs().memory ?? '');
   const [accent, setAccent] = useState(() => loadPrefs().accent ?? '#0071e3');
   const [glass, setGlass] = useState(() => loadPrefs().glass ?? 0.5);
   const [saved, setSaved] = useState(false);
   return (
     <>
-      <div className="section-title" style={{ marginTop: 18 }}>Assistent &amp; Aussehen</div>
+      <div className="section-title" style={{ marginTop: 18 }}>Aussehen</div>
       <div className="form-rows">
-        <label>
-          Anweisungen, die der Assistent immer beachtet
-          <textarea className="settings-textarea" placeholder="z. B. Ich mag minimalistische Layouts mit viel Weißraum. Antworte locker." value={memory} onChange={(e) => setMemory(e.target.value)} />
-        </label>
         <label>
           Erscheinungsbild
           <select className="select" defaultValue={loadPrefs().theme ?? 'system'} onChange={(e) => updatePrefs({ theme: e.target.value })}>
@@ -363,7 +428,7 @@ function AssistantSection() {
       <div className="modal-foot left">
         <button
           onClick={() => {
-            updatePrefs({ memory, accent, glass });
+            updatePrefs({ accent, glass });
             setSaved(true);
             setTimeout(() => setSaved(false), 1500);
           }}
