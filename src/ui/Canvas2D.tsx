@@ -21,6 +21,8 @@ import {
 } from '../core/ops';
 import type { NovaDocument, Page, PathNode, SceneNode, TextNode } from '../core/types';
 import { PageContent } from '../render/NodeView';
+import { moveInAutoLayout } from '../core/autolayout';
+import { isAutoLayout } from '../core/ops';
 import { useEditor, type Tool } from '../store/editor';
 import { importImageFile, importSvgText } from './actions';
 import { ContextMenu } from './ContextMenu';
@@ -107,6 +109,7 @@ export function Canvas2D() {
   const tool = useEditor((s) => s.tool);
   const editingTextId = useEditor((s) => s.editingTextId);
   const showGrid = useEditor((s) => s.showGrid);
+  const showLayoutGrids = useEditor((s) => s.showLayoutGrids);
   const showRulers = useEditor((s) => s.showRulers);
   const snapping = useEditor((s) => s.snapping);
 
@@ -413,6 +416,19 @@ export function Canvas2D() {
             newIds = target;
           }
           for (const id of target) updateNode(p, id, { x: (p.nodes[id].type === 'group' ? nodeBounds(p, p.nodes[id]).x : p.nodes[id].x) + dx, y: (p.nodes[id].type === 'group' ? nodeBounds(p, p.nodes[id]).y : p.nodes[id].y) + dy });
+          // Auto layout: dragging inside the frame reorders, dragging out of it detaches.
+          for (const id of target) {
+            const n = p.nodes[id];
+            const par = n?.parentId ? p.nodes[n.parentId] : null;
+            if (!isAutoLayout(par)) continue;
+            const nb = nodeBounds(p, n);
+            const c = { x: nb.x + nb.width / 2, y: nb.y + nb.height / 2 };
+            if (rectContains(par, { x: c.x, y: c.y, width: 0, height: 0 })) moveInAutoLayout(p, id, c);
+            else {
+              reparent(p, [id], frameAt(p, c.x, c.y, new Set([id, ...descendants(p, id)])));
+              moveInAutoLayout(p, id, c);
+            }
+          }
         });
         if (newIds) s.setSelection(newIds);
         if (!g.moved) gRef.current = { ...g, moved: true };
@@ -439,6 +455,11 @@ export function Canvas2D() {
               t.x = nr.x;
               t.y = nr.y;
             } else resizeNode(p, id, nr);
+            // A manual resize makes hug/fill sizing fixed (otherwise auto layout would undo it).
+            const cur = p.nodes[id];
+            const inst = cur.type === 'frame' && !!cur.instanceOf;
+            if (Math.abs(cur.width - nb.width) > 0.5 && (inst || (cur.widthMode && cur.widthMode !== 'fixed'))) cur.widthMode = 'fixed';
+            if (Math.abs(cur.height - nb.height) > 0.5 && (inst || (cur.heightMode && cur.heightMode !== 'fixed'))) cur.heightMode = 'fixed';
           }
         });
         break;
@@ -529,7 +550,12 @@ export function Canvas2D() {
         }
         if (changes.length)
           s.preview((d) => {
-            for (const c of changes) reparent(activePage(d), [c.id], c.to);
+            const p = activePage(d);
+            for (const c of changes) {
+              const b = nodeBounds(p, p.nodes[c.id]);
+              reparent(p, [c.id], c.to);
+              moveInAutoLayout(p, c.id, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+            }
           });
         s.commit(g.dup ? 'Duplizieren' : 'Verschieben');
         break;
@@ -660,7 +686,8 @@ export function Canvas2D() {
       <svg className="canvas-svg" width={size.w} height={size.h}>
         {editingTextId && <style>{`[data-id="${editingTextId}"] text{opacity:0}`}</style>}
         <g transform={`translate(${viewport.x} ${viewport.y}) scale(${z})`}>
-          <PageContent page={page} assets={doc.assets} interactive />
+          <PageContent page={page} assets={doc.assets} interactive pages={doc.pages} />
+          {showLayoutGrids && <LayoutGridOverlay page={page} />}
         </g>
 
         {/* Frame labels (screen space) */}
@@ -772,6 +799,52 @@ export function Canvas2D() {
   );
 }
 
+
+/** Layout grids of frames (columns / rows / square grid), drawn above the content, never exported. */
+function LayoutGridOverlay({ page }: { page: Page }) {
+  const frames = flatten(page).filter((n) => n.type === 'frame' && n.visible && n.layoutGrids?.some((g) => g.visible) && !n.rotation);
+  if (!frames.length) return null;
+  return (
+    <g className="layout-grids" pointerEvents="none">
+      {frames.map((f) => {
+        if (f.type !== 'frame') return null;
+        return f.layoutGrids!.filter((g) => g.visible).map((g, gi) => {
+          const key = `${f.id}-${gi}`;
+          if (g.type === 'grid') {
+            const sz = Math.max(2, g.size);
+            return (
+              <g key={key}>
+                <defs>
+                  <pattern id={`lg-${key}`} x={f.x} y={f.y} width={sz} height={sz} patternUnits="userSpaceOnUse">
+                    <path d={`M ${sz} 0 L 0 0 0 ${sz}`} fill="none" stroke={g.color} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  </pattern>
+                </defs>
+                <rect x={f.x} y={f.y} width={f.width} height={f.height} fill={`url(#lg-${key})`} />
+              </g>
+            );
+          }
+          const cols = g.type === 'columns';
+          const total = cols ? f.width : f.height;
+          const n = Math.max(1, g.count);
+          const band = (total - g.margin * 2 - g.gutter * (n - 1)) / n;
+          if (band <= 0) return null;
+          return (
+            <g key={key}>
+              {Array.from({ length: n }, (_, i) => {
+                const off = g.margin + i * (band + g.gutter);
+                return cols ? (
+                  <rect key={i} x={f.x + off} y={f.y} width={band} height={f.height} fill={g.color} />
+                ) : (
+                  <rect key={i} x={f.x} y={f.y + off} width={f.width} height={band} fill={g.color} />
+                );
+              })}
+            </g>
+          );
+        });
+      })}
+    </g>
+  );
+}
 
 function rectContains(outer: Rect, inner: Rect) {
   return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;

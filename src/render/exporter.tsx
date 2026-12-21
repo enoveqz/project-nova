@@ -25,7 +25,7 @@ export function pageToSvg(doc: NovaDocument, page: Page, opts: ExportOptions = {
   const pad = opts.padding ?? (opts.ids?.length ? 0 : 40);
   const b = exportBounds(page, opts.ids, pad);
   const bg = opts.background === undefined ? (opts.ids?.length ? null : page.background) : opts.background;
-  const ctx = { page, assets: doc.assets, interactive: false };
+  const ctx = { page, assets: doc.assets, interactive: false, pages: doc.pages };
   const body = renderToStaticMarkup(
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -35,7 +35,7 @@ export function pageToSvg(doc: NovaDocument, page: Page, opts: ExportOptions = {
       viewBox={`${b.x} ${b.y} ${b.width} ${b.height}`}
     >
       {bg && <rect x={b.x} y={b.y} width={b.width} height={b.height} fill={bg} />}
-      {opts.ids?.length ? opts.ids.map((id) => <NodeView key={id} id={id} node={page.nodes[id]} ctx={ctx} />) : <PageContent page={page} assets={doc.assets} interactive={false} />}
+      {opts.ids?.length ? opts.ids.map((id) => <NodeView key={id} id={id} node={page.nodes[id]} ctx={ctx} />) : <PageContent page={page} assets={doc.assets} interactive={false} pages={doc.pages} />}
     </svg>,
   );
   return { svg: `<?xml version="1.0" encoding="UTF-8"?>\n${body}`, width: Math.ceil(b.width), height: Math.ceil(b.height) };

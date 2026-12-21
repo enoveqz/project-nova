@@ -9,6 +9,7 @@ import {
   alignNodes,
   copyNodes,
   delete3D,
+  descendants,
   deleteNodes,
   distributeNodes,
   duplicate3D,
@@ -27,6 +28,9 @@ import {
   type ZOrder,
 } from '../core/ops';
 import { parseDocument, serializeDocument } from '../core/serialize';
+import { wrapInAutoLayout } from '../core/autolayout';
+import { createComponent, createInstance, detachInstance, detachInstancesOfDeleted, findMain } from '../core/components';
+import { applyStyle, styleFromNode } from '../core/styles';
 import { importSvg } from '../core/svgImport';
 import type { Asset } from '../core/types';
 import { bridge, pickFile, readAsDataUrl, saveFile } from '../platform';
@@ -52,7 +56,10 @@ export function deleteSelection() {
   }
   const ids = selected().filter((id) => !activePage(s.doc).nodes[id].locked);
   if (!ids.length) return;
-  s.apply('Löschen', (d) => deleteNodes(activePage(d), ids));
+  s.apply('Löschen', (d) => {
+    detachInstancesOfDeleted(d, activePage(d), ids);
+    deleteNodes(activePage(d), ids);
+  });
   s.setSelection([]);
 }
 
@@ -391,4 +398,105 @@ export async function pushToGitHub() {
   } catch (e: any) {
     s.notify(`GitHub: ${String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'error');
   }
+}
+
+// ---------- Figma features: auto layout, components, styles ----------
+
+/** Shift+A: add auto layout to a frame or wrap the selection in an auto-layout frame. */
+export function autoLayoutSelection() {
+  const s = S();
+  const sel = selected();
+  if (!sel.length) return;
+  let id: string | null = null;
+  s.apply('Auto-Layout', (d) => {
+    id = wrapInAutoLayout(activePage(d), sel);
+  });
+  if (id) s.setSelection([id]);
+}
+
+/** Ctrl+Alt+K: turn the selection into a main component. */
+export function createComponentFromSelection() {
+  const s = S();
+  let sel = selected();
+  if (!sel.length) return;
+  let id: string | null = null;
+  try {
+    s.apply('Komponente erstellen', (d) => {
+      const p = activePage(d);
+      if (sel.length > 1) sel = [groupNodes(p, sel, 'Komponente')!];
+      id = createComponent(p, sel[0]);
+    });
+  } catch (e: any) {
+    return s.notify(e?.message ?? String(e), 'error');
+  }
+  if (id) {
+    s.setSelection([id]);
+    s.notify('Komponente erstellt – Instanzen findest du unter Assets.');
+  }
+}
+
+/** Inserts an instance of a main component at the centre of the view. */
+export function insertInstance(mainId: string) {
+  const s = S();
+  const m = findMain(s.doc.pages, mainId);
+  if (!m) return;
+  const vp = s.viewport;
+  const el = document.querySelector('.canvas-root') as HTMLElement | null;
+  const cx = el ? (el.clientWidth / 2 - vp.x) / vp.zoom : m.node.x + m.node.width + 40;
+  const cy = el ? (el.clientHeight / 2 - vp.y) / vp.zoom : m.node.y;
+  let id = '';
+  s.apply('Instanz einfügen', (d) => {
+    const p = activePage(d);
+    let at = { x: Math.round(cx - m.node.width / 2), y: Math.round(cy - m.node.height / 2) };
+    // Don't drop the instance on top of its main component.
+    const mn = m.node;
+    if (m.page.id === p.id && cx >= mn.x && cx <= mn.x + mn.width && cy >= mn.y && cy <= mn.y + mn.height) at = { x: mn.x + mn.width + 40, y: mn.y };
+    const exclude = new Set(m.page.id === p.id ? [mainId, ...descendants(p, mainId)] : []);
+    id = createInstance(d, p, mainId, at, frameAt(p, cx, cy, exclude));
+  });
+  s.setSelection([id]);
+}
+
+export function detachSelectedInstances() {
+  const s = S();
+  const page = activePage(s.doc);
+  const ids = selected().filter((id) => (page.nodes[id] as any)?.instanceOf);
+  if (!ids.length) return;
+  s.apply('Instanz lösen', (d) => {
+    for (const id of ids) detachInstance(d, activePage(d), id);
+  });
+}
+
+/** Selects (and navigates to) the main component of an instance. */
+export function goToMainComponent(instId: string) {
+  const s = S();
+  const inst = activePage(s.doc).nodes[instId] as any;
+  const m = inst?.instanceOf ? findMain(s.doc.pages, inst.instanceOf) : null;
+  if (!m) return s.notify('Hauptkomponente nicht gefunden', 'error');
+  if (m.page.id !== s.doc.activePageId) useEditor.setState({ doc: { ...s.doc, activePageId: m.page.id } });
+  S().setSelection([m.node.id]);
+}
+
+export function createStyleFromSelection(kind: 'color' | 'text', name?: string) {
+  const s = S();
+  const sel = selected();
+  if (!sel.length) return;
+  try {
+    s.apply(kind === 'color' ? 'Farbstil erstellen' : 'Textstil erstellen', (d) => {
+      const p = activePage(d);
+      const id = styleFromNode(d, p, sel[0], kind, name);
+      if (sel.length > 1) applyStyle(d, p, sel.slice(1), id);
+    });
+  } catch (e: any) {
+    s.notify(e?.message ?? String(e), 'error');
+  }
+}
+
+export function applyStyleToSelection(styleId: string) {
+  const s = S();
+  const sel = selected();
+  if (!sel.length) return s.notify('Wähle zuerst Objekte aus, um den Stil anzuwenden.');
+  s.apply('Stil anwenden', (d) => {
+    applyStyle(d, activePage(d), sel, styleId);
+  });
 }

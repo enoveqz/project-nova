@@ -128,6 +128,8 @@ export function App() {
       if (mod && k === '1') return handled(), s.setMode('2d');
       if (mod && k === '2') return handled(), s.setMode('3d');
       if (mod && e.shiftKey && k === 'e') return handled(), setDialog('export');
+      if (mod && e.altKey && e.code === 'KeyK' && s.mode === '2d') return handled(), A.createComponentFromSelection();
+      if (mod && e.altKey && e.code === 'KeyB' && s.mode === '2d') return handled(), A.detachSelectedInstances();
       if (mod && e.shiftKey && k === 'k') return handled(), A.pickAndImportImage();
       if (s.mode === '3d') {
         if (mod && k === 'a') return handled(), A.selectAll();
@@ -166,6 +168,8 @@ export function App() {
       if (e.shiftKey && (e.code === 'Digit0' || k === '=')) return handled(), zoomTo(1);
       if (k === '+' || k === '=') return handled(), zoomBy(1.25);
       if (k === '-') return handled(), zoomBy(0.8);
+      if (!mod && !e.altKey && e.shiftKey && k === 'a') return handled(), A.autoLayoutSelection();
+      if (!mod && !e.altKey && e.shiftKey && k === 'g') return handled(), s.toggle('showLayoutGrids');
       if (!mod && !e.altKey && TOOL_KEYS[k]) return handled(), s.setTool(TOOL_KEYS[k]);
     };
     const onPaste = async (e: ClipboardEvent) => {

@@ -58,6 +58,18 @@ export function parseDocument(json: string): NovaDocument {
       if (Array.isArray(n.children)) n.children = n.children.filter((id: string) => p.nodes[id]);
     }
   }
+  const styleIds = new Set(doc.styles.map((s) => s.id));
+  for (const p of doc.pages) {
+    for (const n of Object.values(p.nodes) as any[]) {
+      if (n.fillStyleId && !styleIds.has(n.fillStyleId)) delete n.fillStyleId;
+      if (n.textStyleId && !styleIds.has(n.textStyleId)) delete n.textStyleId;
+      // Instances never own children; their content comes from the main component.
+      if (n.type === 'frame' && n.instanceOf) {
+        n.children = [];
+        n.overrides ??= {};
+      }
+    }
+  }
   if (!doc.pages.some((p) => p.id === doc.activePageId)) doc.activePageId = doc.pages[0].id;
   return doc;
 }
@@ -66,6 +78,13 @@ function migrate(d: any): NovaDocument {
   if (d.version > FORMAT_VERSION) throw new DocumentError(`Datei stammt aus einer neueren NOVA-Version (Format ${d.version}).`);
   d.scene3d ??= createScene3D();
   d.colorStyles ??= [];
+  if (!Array.isArray(d.styles)) {
+    // Older files: lift the legacy colour list into shared styles.
+    d.styles = d.colorStyles
+      .filter((c: any) => c && typeof c.color === 'string')
+      .map((c: any) => ({ id: String(c.id ?? Math.random().toString(36).slice(2)), name: String(c.name ?? c.color), type: 'color', color: c.color }));
+  }
+  d.styles = d.styles.filter((s: any) => s && typeof s.id === 'string' && (s.type === 'color' || s.type === 'text'));
   d.history ??= [];
   d.meta ??= {};
   d.createdAt ??= new Date().toISOString();

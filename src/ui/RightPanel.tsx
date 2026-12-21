@@ -6,6 +6,7 @@ import { useEditor } from '../store/editor';
 import * as A from './actions';
 import { ColorField, NumberField, Section, Select, Slider } from './fields';
 import { Icon } from './icons';
+import { AutoLayoutSection, ComponentSection, ConstraintsSection, LayoutGridSection, StylePicker, displayFill, setFill } from './FigmaPanels';
 
 const FONTS = [
   { value: DEFAULT_FONT, label: 'Inter / System' },
@@ -81,6 +82,8 @@ function Props2D() {
             <li><kbd>Strg+G</kbd> Gruppieren <kbd>Strg+D</kbd> Duplizieren</li>
             <li><kbd>Alt</kbd> + Ziehen: Kopie ziehen</li>
             <li><kbd>Strg+J</kbd> KI-Assistent</li>
+            <li><kbd>Umschalt+A</kbd> Auto-Layout <kbd>Strg+Alt+K</kbd> Komponente</li>
+            <li><kbd>Umschalt+G</kbd> Layout-Raster ein/aus</li>
           </ul>
         </Section>
       </div>
@@ -174,6 +177,10 @@ function Props2D() {
         )}
       </Section>
 
+      {single && <AutoLayoutSection node={single} />}
+      {single && <ConstraintsSection node={single} />}
+      <ComponentSection nodes={nodes} />
+
       <Section title="Ebene">
         <div className="row">
           <Select value={(common(nodes, (n) => n.blendMode ?? 'normal') ?? 'normal') as BlendMode} options={BLEND} onChange={(v) => patchSelection({ blendMode: v }, 'blend')} title="Mischmodus" />
@@ -185,7 +192,8 @@ function Props2D() {
 
       {hasFill && (
         <Section title="Füllung">
-          <PaintEditor paint={nodes[0].fill} onChange={(p) => patchSelection({ fill: p }, 'fill')} allowNone />
+          <StylePicker kind="color" nodes={nodes} />
+          <PaintEditor paint={displayFill(doc, nodes[0])} onChange={(p) => setFill(nodes.map((n) => n.id), p)} allowNone />
         </Section>
       )}
 
@@ -225,6 +233,8 @@ function Props2D() {
         <NumberField label="Ebenen-Weichzeichner" value={common(nodes, (n) => n.blur ?? 0)} min={0} max={200} onChange={(v) => patchSelection({ blur: v }, 'blur')} />
       </Section>
 
+      {single && <LayoutGridSection node={single} />}
+
       {nodes.length >= 2 && (
         <Section title="Boolesche Operationen">
           <div className="icon-row">
@@ -246,6 +256,8 @@ function Props2D() {
 }
 
 function typeLabel(n: SceneNode) {
+  if (n.type === 'frame' && n.isComponent) return 'Komponente';
+  if (n.type === 'frame' && n.instanceOf) return 'Instanz';
   return { rect: 'Rechteck', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Stern', line: 'Linie', path: 'Pfad', text: 'Text', image: 'Bild', group: 'Gruppe', frame: 'Frame' }[n.type];
 }
 
@@ -259,6 +271,7 @@ function TextProps({ texts }: { texts: TextNode[] }) {
   const same = <K extends keyof TextNode>(k: K) => (texts.every((x) => x[k] === t[k]) ? t[k] : null);
   return (
     <Section title="Typografie">
+      <StylePicker kind="text" nodes={texts} />
       <Select value={(same('fontFamily') as string) ?? t.fontFamily} options={FONTS.some((f) => f.value === t.fontFamily) ? FONTS : [{ value: t.fontFamily, label: t.fontFamily.split(',')[0].replace(/"/g, '') }, ...FONTS]} onChange={(v) => patchText({ fontFamily: v }, 'ff')} />
       <div className="grid2">
         <NumberField label="Größe" value={same('fontSize') as number | null} min={1} onChange={(v) => patchText({ fontSize: v }, 'fs')} />

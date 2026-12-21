@@ -63,6 +63,15 @@ const P: Record<string, string> = {
   check: 'M5 12l5 5 9-10',
   alert: 'M12 8v5M12 16v.5M10.3 3.9L2.5 18a2 2 0 001.7 3h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z',
   bot: 'M5 8h14v11H5zM12 4v4M9 13v1M15 13v1M2 12v3M22 12v3',
+  // Figma features
+  component: 'M12 2.5l3.5 3.5L12 9.5 8.5 6zM6 8.5l3.5 3.5L6 15.5 2.5 12zM18 8.5l3.5 3.5-3.5 3.5-3.5-3.5zM12 14.5l3.5 3.5-3.5 3.5L8.5 18z',
+  instance: 'M12 3l9 9-9 9-9-9z',
+  arrowRight: 'M4 12h16M14 6l6 6-6 6',
+  arrowDown: 'M12 4v16M6 14l6 6 6-6',
+  wrap: 'M4 6h16M4 12h13a3 3 0 010 6h-4M15 15l-2 3 2 3M4 18h5',
+  autolayout: 'M3 4h18v16H3zM7 8h4v8H7zM13 8h4v8h-4z',
+  detach: 'M12 3l9 9-9 9-9-9zM4 4l16 16',
+  layoutGrid: 'M4 4h16v16H4zM9 4v16M15 4v16',
 };
 
 export type IconName = keyof typeof P;

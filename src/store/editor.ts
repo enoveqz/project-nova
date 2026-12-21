@@ -1,6 +1,7 @@
 import { produce, setAutoFreeze } from 'immer';
 import { create } from 'zustand';
 import { createDocument } from '../core/factory';
+import { normalizeDocument } from '../core/normalize';
 import { activePage } from '../core/ops';
 import type { NovaDocument, SceneNode } from '../core/types';
 
@@ -36,6 +37,7 @@ export interface EditorState {
   filePath: string | null;
   saveStatus: SaveStatus;
   showGrid: boolean;
+  showLayoutGrids: boolean;
   showRulers: boolean;
   snapping: boolean;
   chatOpen: boolean;
@@ -71,7 +73,7 @@ export interface EditorState {
   setClipboard: (c: SceneNode[][] | null) => void;
   setFilePath: (p: string | null) => void;
   setSaveStatus: (s: SaveStatus) => void;
-  toggle: (k: 'showGrid' | 'showRulers' | 'snapping' | 'chatOpen') => void;
+  toggle: (k: 'showGrid' | 'showLayoutGrids' | 'showRulers' | 'snapping' | 'chatOpen') => void;
   notify: (text: string, kind?: 'info' | 'error') => void;
 }
 
@@ -96,6 +98,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   filePath: null,
   saveStatus: 'saved',
   showGrid: true,
+  showLayoutGrids: true,
   showRulers: true,
   snapping: true,
   chatOpen: true,
@@ -105,7 +108,10 @@ export const useEditor = create<EditorState>((set, get) => ({
   mergeAt: 0,
   apply: (label, fn, mergeKey) => {
     const { doc, past } = get();
-    const next = produce(doc, fn);
+    const next = produce(doc, (d) => {
+      fn(d);
+      normalizeDocument(d);
+    });
     if (next === doc) return;
     const now = Date.now();
     const merge = !!mergeKey && mergeKey === get().mergeKey && now - get().mergeAt < 1000 && past.length > 0;
@@ -123,12 +129,20 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
   begin: () => set({ txBase: get().doc }),
   preview: (fn) => {
-    const next = produce(get().doc, fn);
+    const next = produce(get().doc, (d) => {
+      fn(d);
+      normalizeDocument(d);
+    });
     if (next !== get().doc) set({ doc: next });
   },
   previewFromBase: (fn) => {
     const base = get().txBase ?? get().doc;
-    set({ doc: produce(base, fn) });
+    set({
+      doc: produce(base, (d) => {
+        fn(d);
+        normalizeDocument(d);
+      }),
+    });
   },
   commit: (label) => {
     const { txBase, doc, past } = get();

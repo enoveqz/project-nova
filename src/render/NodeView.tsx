@@ -3,6 +3,7 @@
 // exactly what gets exported.
 
 import { memo, type CSSProperties, type ReactNode } from 'react';
+import { resolveInstanceCached } from '../core/components';
 import { pathD, polygonPoints, starPoints } from '../core/geometry';
 import type { Asset, Page, Paint, SceneNode } from '../core/types';
 
@@ -10,6 +11,12 @@ interface Ctx {
   page: Page;
   assets: Record<string, Asset>;
   interactive: boolean;
+  /** All pages, so instances can resolve main components on other pages. */
+  pages?: Page[];
+  /** Nesting depth of instance resolution (cycle guard). */
+  depth?: number;
+  /** Main components currently being resolved (cycle guard). */
+  mains?: string[];
 }
 
 function paintRef(node: SceneNode, p: Paint, kind: 'fill' | 'stroke'): string {
@@ -47,6 +54,8 @@ function FilterDef({ node }: { node: SceneNode }) {
 }
 
 function Defs({ node }: { node: SceneNode }) {
+  // Instances define their own paint/clip defs from the resolved main component.
+  if (node.type === 'frame' && node.instanceOf) return node.shadow || (node.blur ?? 0) > 0 ? <defs><FilterDef node={node} /></defs> : null;
   const needs = node.fill.type === 'linear' || node.stroke.type === 'linear' || node.shadow || (node.blur ?? 0) > 0 || (node.type === 'frame' && node.clip);
   if (!needs) return null;
   return (
@@ -142,6 +151,7 @@ function Shape({ node, ctx }: { node: SceneNode; ctx: Ctx }): ReactNode {
       );
     }
     case 'frame':
+      if (node.instanceOf) return <InstanceView node={node} ctx={ctx} />;
       return (
         <>
           <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.radius} {...common} />
@@ -163,6 +173,39 @@ function Shape({ node, ctx }: { node: SceneNode; ctx: Ctx }): ReactNode {
   }
 }
 
+function InstanceView({ node, ctx }: { node: Extract<SceneNode, { type: 'frame' }>; ctx: Ctx }): ReactNode {
+  const depth = ctx.depth ?? 0;
+  const cyclic = (ctx.mains ?? []).includes(node.instanceOf!);
+  const resolved = depth < 8 && !cyclic ? resolveInstanceCached(ctx.pages ?? [ctx.page], node) : null;
+  if (!resolved) {
+    // Main component missing: dashed placeholder (not exported as content).
+    return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.radius} fill="rgba(255,92,122,0.06)" stroke="#ff5c7a" strokeDasharray="6 4" />;
+  }
+  const vctx: Ctx = { ...ctx, page: resolved.page, depth: depth + 1, mains: [...(ctx.mains ?? []), node.instanceOf!] };
+  const root = resolved.root;
+  return (
+    <>
+      <rect x={root.x} y={root.y} width={root.width} height={root.height} rx={root.radius} fill={paintRef(root, root.fill, 'fill')} stroke={paintRef(root, root.stroke, 'stroke')} strokeWidth={root.stroke.type === 'none' ? 0 : root.strokeWidth} />
+      {root.fill.type === 'linear' || root.stroke.type === 'linear' || root.clip ? (
+        <defs>
+          <GradientDef node={root} paint={root.fill} kind="fill" />
+          <GradientDef node={root} paint={root.stroke} kind="stroke" />
+          {root.clip && (
+            <clipPath id={`clip-${root.id}`}>
+              <rect x={root.x} y={root.y} width={root.width} height={root.height} rx={root.radius} />
+            </clipPath>
+          )}
+        </defs>
+      ) : null}
+      <g clipPath={root.clip ? `url(#clip-${root.id})` : undefined}>
+        {root.children.map((id) => (
+          <NodeView key={id} id={id} node={resolved.page.nodes[id]} ctx={vctx} />
+        ))}
+      </g>
+    </>
+  );
+}
+
 export const NodeView = memo(
   function NodeView({ node, ctx }: { id: string; node: SceneNode | undefined; ctx: Ctx }) {
     if (!node || !node.visible) return null;
@@ -173,7 +216,8 @@ export const NodeView = memo(
     const hasFx = !!node.shadow || (node.blur ?? 0) > 0;
     return (
       <g
-        data-id={node.id}
+        data-id={node.id.includes('~') ? undefined : node.id}
+        data-instance={node.type === 'frame' && node.instanceOf ? '' : undefined}
         opacity={node.opacity}
         transform={node.rotation ? `rotate(${node.rotation} ${cx} ${cy})` : undefined}
         filter={hasFx ? `url(#fx-${node.id})` : undefined}
@@ -185,11 +229,16 @@ export const NodeView = memo(
     );
   },
   // Containers must re-render when any descendant changes; ctx.page identity changes then.
-  (a, b) => a.node === b.node && (a.node?.type !== 'group' && a.node?.type !== 'frame' ? true : a.ctx.page === b.ctx.page) && a.ctx.assets === b.ctx.assets,
+  // Instances re-render when any page changes (their main may live elsewhere).
+  (a, b) =>
+    a.node === b.node &&
+    (a.node?.type !== 'group' && a.node?.type !== 'frame' ? true : a.ctx.page === b.ctx.page) &&
+    (a.node?.type === 'frame' && a.node.instanceOf ? a.ctx.pages === b.ctx.pages : true) &&
+    a.ctx.assets === b.ctx.assets,
 );
 
-export function PageContent({ page, assets, interactive }: { page: Page; assets: Record<string, Asset>; interactive: boolean }) {
-  const ctx: Ctx = { page, assets, interactive };
+export function PageContent({ page, assets, interactive, pages }: { page: Page; assets: Record<string, Asset>; interactive: boolean; pages?: Page[] }) {
+  const ctx: Ctx = { page, assets, interactive, pages };
   return (
     <>
       {page.rootIds.map((id) => (
