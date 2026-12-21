@@ -3,10 +3,13 @@
 // which keeps them simple while history snapshots stay immutable.
 
 import { current, isDraft } from 'immer';
+import { constrainRect } from './constraints';
 import { createNode, createPage, uid } from './factory';
 import { nodeBounds, nodeOutline, pointsBounds, selectionBounds, type Rect } from './geometry';
 import type {
+  AutoLayout,
   ContainerNode,
+  FrameNode,
   ExtrudeObject3D,
   NovaDocument,
   Object3D,
@@ -22,6 +25,16 @@ export function activePage(doc: NovaDocument): Page {
 
 export function isContainer(n: SceneNode | undefined): n is ContainerNode {
   return !!n && (n.type === 'group' || n.type === 'frame');
+}
+
+/** Frame with an active auto layout. */
+export function isAutoLayout(n: SceneNode | undefined | null): n is FrameNode & { layout: AutoLayout } {
+  return !!n && n.type === 'frame' && !!n.layout && n.layout.mode !== 'none';
+}
+
+/** Frame that is an instance of a main component (its children are resolved at render). */
+export function isInstance(n: SceneNode | undefined | null): n is FrameNode & { instanceOf: string } {
+  return !!n && n.type === 'frame' && !!n.instanceOf;
 }
 
 export function siblingsOf(page: Page, node: SceneNode): string[] {
@@ -153,11 +166,31 @@ export function resizeNode(page: Page, id: string, target: Rect) {
     n.y1 *= sy;
     n.y2 *= sy;
   }
+  if (n.type === 'frame' && n.children.length && !isAutoLayout(n) && !n.instanceOf) {
+    // Children follow their constraints (default left/top).
+    const from = { x: n.x, y: n.y, width: n.width, height: n.height };
+    const to = { x: target.x, y: target.y, width: w, height: h };
+    for (const cid of [...n.children]) {
+      const c = page.nodes[cid];
+      if (!c) continue;
+      setNodeBox(page, cid, constrainRect(c.type === 'group' ? nodeBounds(page, c) : { x: c.x, y: c.y, width: c.width, height: c.height }, from, to, c.constraints));
+    }
+  }
   n.x = target.x;
   n.y = target.y;
   n.width = w;
   n.height = h;
   refitParents(page, id);
+}
+
+/** Moves (and if needed resizes) a node so that its box becomes `r`. Descendants follow. */
+export function setNodeBox(page: Page, id: string, r: Rect) {
+  const n = page.nodes[id];
+  if (!n) return;
+  const cur = n.type === 'group' ? nodeBounds(page, n) : { x: n.x, y: n.y, width: n.width, height: n.height };
+  const eps = 0.01;
+  if (Math.abs(cur.width - r.width) > eps || Math.abs(cur.height - r.height) > eps) resizeNode(page, id, r);
+  else if (Math.abs(cur.x - r.x) > eps || Math.abs(cur.y - r.y) > eps) moveNodes(page, [id], r.x - cur.x, r.y - cur.y);
 }
 
 function scaleChildren(page: Page, children: string[], from: Rect, to: Rect) {
@@ -235,6 +268,7 @@ export function fitPath(page: Page, id: string) {
 }
 
 const GEOMETRY_KEYS = new Set(['x', 'y', 'width', 'height']);
+const TEXT_STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing'];
 
 /** Generic property update. Geometry keys are routed through move/resize so children follow. */
 export function updateNode(page: Page, id: string, patch: Record<string, any>) {
@@ -246,6 +280,12 @@ export function updateNode(page: Page, id: string, patch: Record<string, any>) {
     if (GEOMETRY_KEYS.has(k)) geo[k] = v as number;
     else n[k] = v;
   }
+  // Manual edits unlink shared styles (like Figma's "detach style").
+  if ('fill' in patch && !('fillStyleId' in patch) && n.fillStyleId) delete n.fillStyleId;
+  if (n.type === 'text' && !('textStyleId' in patch) && n.textStyleId && TEXT_STYLE_KEYS.some((k) => k in patch)) delete n.textStyleId;
+  // An explicit size makes hug/fill sizing fixed.
+  if ('width' in patch && !('widthMode' in patch) && n.widthMode && n.widthMode !== 'fixed') n.widthMode = 'fixed';
+  if ('height' in patch && !('heightMode' in patch) && n.heightMode && n.heightMode !== 'fixed') n.heightMode = 'fixed';
   if (Object.keys(geo).length) {
     const cur = n.type === 'group' ? nodeBounds(page, n) : { x: n.x, y: n.y, width: n.width, height: n.height };
     const target = { ...cur, ...geo };
@@ -343,9 +383,12 @@ function detach(page: Page, id: string) {
 /** Moves nodes into a new parent (frame/group or root), preserving page coordinates. */
 export function reparent(page: Page, ids: string[], parentId: string | null, index?: number) {
   const target = parentId ? page.nodes[parentId] : null;
-  if (parentId && !isContainer(target ?? undefined)) return;
+  if (parentId && (!isContainer(target ?? undefined) || isInstance(target))) return;
+  // Main components that would (transitively) contain the moved nodes.
+  const mains = parentId ? new Set([parentId, ...ancestors(page, parentId)].filter((a) => (page.nodes[a] as any)?.isComponent)) : new Set<string>();
   for (const id of topLevelOnly(page, ids)) {
     if (id === parentId || (parentId && ancestors(page, parentId).includes(id))) continue;
+    if (mains.size && [id, ...descendants(page, id)].some((x) => mains.has((page.nodes[x] as any)?.instanceOf))) continue;
     const n = page.nodes[id];
     const oldParent = n.parentId;
     detach(page, id);
@@ -515,7 +558,7 @@ export function deletePage(doc: NovaDocument, id: string) {
 
 /** Topmost frame on the page whose box contains the point (for auto-parenting). */
 export function frameAt(page: Page, x: number, y: number, exclude: Set<string> = new Set()): string | null {
-  const all = flatten(page).filter((n) => n.type === 'frame' && n.visible && !exclude.has(n.id));
+  const all = flatten(page).filter((n) => n.type === 'frame' && n.visible && !n.instanceOf && !exclude.has(n.id));
   for (let i = all.length - 1; i >= 0; i--) {
     const f = all[i];
     if (x >= f.x && x <= f.x + f.width && y >= f.y && y <= f.y + f.height) return f.id;

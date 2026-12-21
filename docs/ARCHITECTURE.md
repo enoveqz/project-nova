@@ -25,6 +25,12 @@
 - Knotentypen: `rect`, `ellipse`, `polygon`, `star`, `line`, `path` (Bézier-Punkte, optional mehrere Konturen mit Even-Odd), `text`, `image`, `group`, `frame`.
 - Koordinaten sind absolut (Seitenkoordinaten); Gruppen passen ihre Box automatisch an.
 - **3D-Szene**: Objekte vom Typ `primitive`, `extrude` (2D-Kontur + Löcher, Tiefe, Fase, Verweis auf Quellknoten) oder `model` (GLB-Asset), plus Lichter, Kamera, Hintergrund.
+- **Figma-Funktionen** (alles optional, alte Dateien laden mit Standardwerten):
+  - Auto-Layout: `frame.layout` (Richtung, Abstand, Innenabstand, Ausrichtung, Umbruch) und pro Objekt `widthMode`/`heightMode` (`fixed`/`hug`/`fill`). `core/autolayout.ts` enthält die reine Layout-Funktion; der Store führt nach jeder Änderung `normalizeDocument` aus (Auto-Layout + Instanzgrößen).
+  - Constraints (`node.constraints`) gelten beim Skalieren von Frames ohne Auto-Layout (`core/constraints.ts`, angewendet in `resizeNode`).
+  - Komponenten: Hauptkomponente = Frame mit `isComponent`; Instanz = Frame mit `instanceOf` + `overrides` (Text/Füllung/Sichtbarkeit, Schlüssel = Kind-id der Hauptkomponente), Inhalt wird beim Rendern aufgelöst (`core/components.ts`).
+  - Geteilte Stile in `doc.styles` (Farbe/Text), verknüpft über `fillStyleId`/`textStyleId` (`core/styles.ts`).
+  - Layout-Raster `frame.layoutGrids` (nur Overlay, kein Export; Umschalt+G).
 - `serialize.ts` validiert beim Laden mit zod, ergänzt Standardwerte, entfernt verwaiste Verweise und lehnt neuere Formatversionen ab.
 
 ## Zustand und Verlauf (`src/store/editor.ts`)
@@ -54,5 +60,5 @@ Anbieter (`providers.ts`): Ollama (NDJSON-Streaming), OpenAI-kompatibel (SSE), A
 ## Sicherheit
 
 - `contextIsolation`, `sandbox`, keine `nodeIntegration`, strikte CSP, Navigation blockiert, externe Links nur `https` im Systembrowser.
-- Die KI kann nur die 25 typisierten Tools aufrufen; kein `eval`, keine Dateisystem- oder Netzwerkzugriffe.
+- Die KI kann nur die typisierten Tools aufrufen; kein `eval`, keine Dateisystem- oder Netzwerkzugriffe.
 - SVG-Import parst nur Geometrie und Text; Skripte und externe Ressourcen werden ignoriert.

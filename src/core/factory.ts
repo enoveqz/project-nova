@@ -55,6 +55,11 @@ function base(type: NodeType, p: Partial<BaseNode>): BaseNode {
     blur: p.blur ?? 0,
     blendMode: p.blendMode ?? 'normal',
     meta: p.meta,
+    ...(p.widthMode ? { widthMode: p.widthMode } : {}),
+    ...(p.heightMode ? { heightMode: p.heightMode } : {}),
+    ...(p.constraints ? { constraints: p.constraints } : {}),
+    ...(p.fillStyleId ? { fillStyleId: p.fillStyleId } : {}),
+    ...(p.textStyleId ? { textStyleId: p.textStyleId } : {}),
   };
 }
 
@@ -119,6 +124,10 @@ export function createNode(type: NodeType, props: Record<string, any> = {}): Sce
         children: props.children ?? [],
         radius: props.radius ?? 0,
         clip: props.clip ?? true,
+        ...(props.layout ? { layout: props.layout } : {}),
+        ...(props.layoutGrids ? { layoutGrids: props.layoutGrids } : {}),
+        ...(props.isComponent ? { isComponent: true } : {}),
+        ...(props.instanceOf ? { instanceOf: props.instanceOf, overrides: props.overrides ?? {} } : {}),
       } as SceneNode;
   }
 }
@@ -187,6 +196,7 @@ export function createDocument(name = 'Unbenanntes Projekt'): NovaDocument {
     activePageId: page.id,
     assets: {},
     colorStyles: [],
+    styles: [],
     scene3d: createScene3D(),
     history: [],
     meta: {},

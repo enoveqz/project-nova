@@ -17,7 +17,7 @@ await win.setViewportSize?.({ width: 1600, height: 980 }).catch(() => {});
 await win.waitForSelector('[data-testid=canvas]');
 log('app started:', await win.title());
 const shot = (n) => win.screenshot({ path: `${out}/${n}.png` });
-const store = (fn) => win.evaluate(fn);
+const store = (fn, arg) => win.evaluate(fn, arg);
 
 // Dismiss restore banner if present.
 if (await win.locator('.restore-banner').count()) await win.click('.restore-banner >> text=Verwerfen');
@@ -149,6 +149,109 @@ await win.locator('.ai-input textarea').press('Enter');
 await win.waitForSelector('.msg.system.error', { timeout: 15000 });
 log('chat error shown:', await win.locator('.msg.system.error p').innerText());
 await shot('08-chat-error');
+
+// ---------- Figma features: auto layout, components, styles, layout grids ----------
+await store(() => { const s = window.__nova.getState(); s.setMode('2d'); if (s.chatOpen) s.toggle('chatOpen'); });
+await win.waitForSelector('[data-testid=canvas]');
+const cardIds = await store(() => {
+  const res = window.__novaTest.runActions([
+    { tool: 'create_rectangle', ref: 'a', args: { name: 'A', x: 3000, y: 0, width: 120, height: 80, fill: '#ff5c7a', radius: 8 } },
+    { tool: 'create_rectangle', ref: 'b', args: { name: 'B', x: 3160, y: 0, width: 80, height: 120, fill: '#5ad1ff', radius: 8 } },
+    { tool: 'create_text', ref: 't', args: { x: 3280, y: 20, text: 'Karte', fontSize: 28, color: '#ffffff' } },
+  ]);
+  return res.map((r) => r.id);
+});
+await store((ids) => window.__nova.getState().setSelection(ids), cardIds);
+await win.locator('[data-testid=canvas]').click({ position: { x: 5, y: 5 }, trial: true }).catch(() => {});
+await win.keyboard.press('Shift+A');
+const al = await store(() => {
+  const s = window.__nova.getState();
+  const p = s.doc.pages.find((x) => x.id === s.doc.activePageId);
+  const f = p.nodes[s.selection[0]];
+  return { id: f?.id, layout: f?.layout, kids: f?.children.map((k) => ({ id: k, x: p.nodes[k].x })) };
+});
+log('auto layout frame:', JSON.stringify(al.layout), al.kids.map((k) => k.x).join(','));
+if (!al.layout || al.layout.mode !== 'horizontal' || al.kids.length !== 3) throw new Error('Shift+A auto layout failed');
+await store((id) => { window.__nova.getState().setSelection([id]); window.__novaTest.zoomToFit(); }, al.id);
+await store((id) => { const s = window.__nova.getState(); const z = s.viewport.zoom; s.setViewport({ zoom: 1, x: s.viewport.x, y: s.viewport.y }); }, al.id);
+await store(() => { const s = window.__nova.getState(); const el = document.querySelector('.canvas-root'); const p = s.doc.pages.find((x) => x.id === s.doc.activePageId); const f = p.nodes[s.selection[0]]; s.setViewport({ zoom: 1, x: el.clientWidth / 2 - (f.x + f.width / 2), y: el.clientHeight / 2 - (f.y + f.height / 2) }); });
+await win.waitForTimeout(200);
+// Gap via the panel.
+const gapInput = win.locator('.right-panel .al-dir input');
+await gapInput.fill('24');
+await gapInput.press('Enter');
+const gap = await store((id) => { const s = window.__nova.getState(); return s.doc.pages.find((x) => x.id === s.doc.activePageId).nodes[id].layout.gap; }, al.id);
+log('auto layout gap from panel:', gap);
+if (gap !== 24) throw new Error('gap edit failed');
+await win.locator('.right-panel').screenshot({ path: `${out}/09-autolayout-panel.png` });
+// Drag the first child behind the last one → reorder.
+const geo = await store((id) => {
+  const s = window.__nova.getState();
+  const p = s.doc.pages.find((x) => x.id === s.doc.activePageId);
+  const f = p.nodes[id];
+  const vp = s.viewport;
+  const c = (n) => ({ x: (n.x + n.width / 2) * vp.zoom + vp.x, y: (n.y + n.height / 2) * vp.zoom + vp.y });
+  return { first: c(p.nodes[f.children[0]]), last: c(p.nodes[f.children[2]]), order: [...f.children] };
+}, al.id);
+await win.keyboard.press('Escape');
+{
+  // The canvas moved since the start (chat panel closed): measure again.
+  const cb = await canvas.boundingBox();
+  const a = { x: cb.x + geo.first.x, y: cb.y + geo.first.y }, b = { x: cb.x + geo.last.x + 30, y: cb.y + geo.last.y };
+  await win.mouse.move(a.x, a.y);
+  await win.mouse.down();
+  await win.mouse.move((a.x + b.x) / 2, a.y, { steps: 5 });
+  await win.mouse.move(b.x, b.y, { steps: 5 });
+  await win.mouse.up();
+}
+const order2 = await store((id) => { const s = window.__nova.getState(); return [...s.doc.pages.find((x) => x.id === s.doc.activePageId).nodes[id].children]; }, al.id);
+log('reorder by drag:', geo.order[0] === order2[2] ? 'ok' : 'FAILED', order2.join(','));
+if (geo.order[0] !== order2[2]) throw new Error('auto layout drag reorder failed');
+// Component (Ctrl+Alt+K) and instance from the Assets tab.
+await store((id) => window.__nova.getState().setSelection([id]), al.id);
+await win.keyboard.press('Control+Alt+k');
+const isComp = await store((id) => { const s = window.__nova.getState(); return !!s.doc.pages.find((x) => x.id === s.doc.activePageId).nodes[id].isComponent; }, al.id);
+log('component created:', isComp);
+if (!isComp) throw new Error('Ctrl+Alt+K failed');
+await win.locator('.left-panel .panel-tabs button[title=Assets]').click();
+await win.locator('[data-testid=component-item]').first().click();
+const inst = await store(() => { const s = window.__nova.getState(); const p = s.doc.pages.find((x) => x.id === s.doc.activePageId); const n = p.nodes[s.selection[0]]; return { id: n.id, of: n.instanceOf }; });
+log('instance inserted:', inst.of === al.id);
+if (inst.of !== al.id) throw new Error('instance insert failed');
+const textId = cardIds[2];
+await store(([i, t]) => window.__novaTest.runActions([{ tool: 'set_instance_override', args: { instanceId: i, childId: t, text: 'Override!' } }]), [inst.id, textId]);
+await store(([main, a]) => window.__nova.getState().apply('main edit', (d) => { const p = d.pages.find((x) => x.id === d.activePageId); p.nodes[a].fill = { type: 'solid', color: '#00ff88' }; }), [al.id, cardIds[0]]);
+await win.waitForTimeout(100);
+const instDom = await win.evaluate((id) => { const g = document.querySelector(`[data-id="${id}"]`); return { text: g?.textContent ?? '', green: !!g?.querySelector('[fill="#00ff88"]'), kids: g?.querySelectorAll('g').length ?? 0 }; }, inst.id);
+log('instance render:', JSON.stringify(instDom));
+if (!instDom.text.includes('Override!') || !instDom.green) throw new Error('instance resolve/override/propagation failed');
+// Detach via the instance panel button keeps the look.
+await store(() => {});
+// Colour style from the selection, propagated through edits.
+await store((id) => window.__nova.getState().setSelection([id]), cardIds[1]);
+await win.locator('[data-testid=style-create-color]').click();
+const styleCount = await store(() => window.__nova.getState().doc.styles.length);
+await store(() => { const s = window.__nova.getState(); const st = s.doc.styles[0]; window.__novaTest.runActions([{ tool: 'update_style', args: { styleId: st.id, color: '#ffaa00' } }]); });
+const bFill = await store((id) => { const s = window.__nova.getState(); return s.doc.pages.find((x) => x.id === s.doc.activePageId).nodes[id].fill.color; }, cardIds[1]);
+log('styles:', styleCount, 'linked fill after style edit:', bFill);
+if (styleCount !== 1 || bFill !== '#ffaa00') throw new Error('colour style failed');
+// Layout grid on the component frame + Shift+G toggle.
+await store((id) => window.__nova.getState().setSelection([id]), al.id);
+await win.locator('[data-testid=grid-add]').click();
+const gridRects = await win.locator('.layout-grids rect').count();
+await shot('10-figma-features');
+await win.keyboard.press('Shift+G');
+const gridRects2 = await win.locator('.layout-grids rect').count();
+await win.keyboard.press('Shift+G');
+log('layout grid rects:', gridRects, 'after Shift+G:', gridRects2);
+if (!gridRects || gridRects2) throw new Error('layout grid overlay failed');
+await store((id) => window.__nova.getState().setSelection([id]), inst.id);
+await win.waitForTimeout(100);
+await win.locator('.right-panel').screenshot({ path: `${out}/11-instance-panel.png` });
+await win.locator('[data-testid=inst-detach]').click();
+const detached = await store((id) => { const s = window.__nova.getState(); const n = s.doc.pages.find((x) => x.id === s.doc.activePageId).nodes[id]; return !n.instanceOf && n.children.length === 3; }, inst.id);
+log('instance detached:', detached);
+if (!detached) throw new Error('detach failed');
 
 // Save roundtrip through the serializer.
 const ok = await store(() => window.__novaTest.roundTrip());

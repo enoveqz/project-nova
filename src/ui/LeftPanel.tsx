@@ -3,6 +3,10 @@ import { createNode } from '../core/factory';
 import { activePage, addNode, addPage, ancestors, deletePage, flatten, isContainer, reparent, updateNode } from '../core/ops';
 import type { Page, SceneNode } from '../core/types';
 import { bridge } from '../platform';
+import { listComponents } from '../core/components';
+import { deleteStyle, updateStyle } from '../core/styles';
+import type { SharedStyle } from '../core/types';
+import { ColorField } from './fields';
 import { useEditor } from '../store/editor';
 import * as A from './actions';
 import { Icon, type IconName } from './icons';
@@ -21,6 +25,15 @@ const TYPE_ICON: Record<SceneNode['type'], IconName> = {
   group: 'group',
   frame: 'frame',
 };
+
+function layerIcon(n: SceneNode): IconName {
+  if (n.type === 'frame') {
+    if (n.isComponent) return 'component';
+    if (n.instanceOf) return 'instance';
+    if (n.layout && n.layout.mode !== 'none') return 'autolayout';
+  }
+  return TYPE_ICON[n.type];
+}
 
 export function LeftPanel() {
   const [tab, setTab] = useState<Tab>('layers');
@@ -172,7 +185,7 @@ function LayerRow({
       ) : (
         <span className="twisty" />
       )}
-      <Icon name={TYPE_ICON[node.type]} size={14} className="layer-icon" />
+      <Icon name={layerIcon(node)} size={14} className={`layer-icon ${node.type === 'frame' && (node.isComponent || node.instanceOf) ? 'comp-icon' : ''}`} />
       {renaming ? (
         <input
           className="layer-rename"
@@ -336,6 +349,8 @@ function Assets() {
           </button>
         ))}
       </div>
+      <ComponentsList />
+      <StylesList />
       <div className="section-head" style={{ marginTop: 16 }}>
         <span className="section-title">KI-generierte Elemente</span>
       </div>
@@ -347,6 +362,132 @@ function Assets() {
           <span className="ai-badge">KI</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+// ---------- Components & styles (Assets tab) ----------
+
+function ComponentsList() {
+  const doc = useEditor((s) => s.doc);
+  const comps = listComponents(doc);
+  return (
+    <>
+      <div className="section-head" style={{ marginTop: 16 }}>
+        <span className="section-title">Komponenten</span>
+        <button className="icon-btn" title="Komponente aus Auswahl erstellen (Strg+Alt+K)" onClick={A.createComponentFromSelection}>
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+      {!comps.length && <p className="muted small pad">Wähle einen Frame oder eine Gruppe und drücke Strg+Alt+K. Klicke hier dann auf eine Komponente, um eine Instanz einzufügen.</p>}
+      {comps.map((c) => (
+        <div key={c.id} className="layer-row comp-row" title="Klicken: Instanz einfügen" onClick={() => A.insertInstance(c.id)} data-testid="component-item">
+          <Icon name="component" size={14} className="layer-icon comp-icon" />
+          <span className="layer-name">{c.name}</span>
+          <span className="muted small">{Math.round(c.width)}×{Math.round(c.height)}</span>
+          <span className="layer-actions">
+            <button
+              title="Hauptkomponente zeigen"
+              onClick={(e) => {
+                e.stopPropagation();
+                const s = useEditor.getState();
+                if (c.pageId !== s.doc.activePageId) useEditor.setState({ doc: { ...s.doc, activePageId: c.pageId } });
+                useEditor.getState().setSelection([c.id]);
+              }}
+            >
+              <Icon name="select" size={13} />
+            </button>
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function StylesList() {
+  const doc = useEditor((s) => s.doc);
+  const styles = doc.styles ?? [];
+  const colors = styles.filter((s) => s.type === 'color');
+  const texts = styles.filter((s) => s.type === 'text');
+  const s = useEditor.getState;
+  return (
+    <>
+      <div className="section-head" style={{ marginTop: 16 }}>
+        <span className="section-title">Farbstile</span>
+        <button className="icon-btn" title="Farbstil aus Auswahl erstellen" onClick={() => A.createStyleFromSelection('color')}>
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+      {!colors.length && <p className="muted small pad">Wähle ein Objekt mit Farbfüllung und klicke auf +. Änderungen am Stil wirken auf alle verknüpften Objekte.</p>}
+      {colors.map((st) => (
+        <StyleRow key={st.id} st={st}>
+          {st.type === 'color' && (
+            <span className="style-swatch" onClick={(e) => e.stopPropagation()}>
+              <ColorField value={st.color} onChange={(c) => s().apply('Farbstil ändern', (d) => updateStyle(d, st.id, { color: c }), 'style' + st.id)} />
+            </span>
+          )}
+        </StyleRow>
+      ))}
+      <div className="section-head" style={{ marginTop: 16 }}>
+        <span className="section-title">Textstile</span>
+        <button className="icon-btn" title="Textstil aus Auswahl erstellen" onClick={() => A.createStyleFromSelection('text')}>
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+      {!texts.length && <p className="muted small pad">Wähle ein Textobjekt und klicke auf +.</p>}
+      {texts.map((st) =>
+        st.type === 'text' ? (
+          <StyleRow key={st.id} st={st}>
+            <span className="style-text-preview" style={{ fontFamily: st.fontFamily, fontWeight: st.fontWeight }}>
+              Ag
+            </span>
+            <span className="muted small">
+              {Math.round(st.fontSize)}/{st.fontWeight}
+            </span>
+          </StyleRow>
+        ) : null,
+      )}
+    </>
+  );
+}
+
+function StyleRow({ st, children }: { st: SharedStyle; children: React.ReactNode }) {
+  const [renaming, setRenaming] = useState(false);
+  const s = useEditor.getState;
+  return (
+    <div className="layer-row style-row" title="Klicken: auf Auswahl anwenden · Doppelklick: umbenennen" onClick={() => A.applyStyleToSelection(st.id)} onDoubleClick={() => setRenaming(true)} data-testid="style-item">
+      {children}
+      {renaming ? (
+        <input
+          className="layer-rename"
+          autoFocus
+          defaultValue={st.name}
+          onClick={(e) => e.stopPropagation()}
+          onBlur={(e) => {
+            const v = e.target.value.trim();
+            if (v && v !== st.name) s().apply('Stil umbenennen', (d) => updateStyle(d, st.id, { name: v }));
+            setRenaming(false);
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            if (e.key === 'Escape') setRenaming(false);
+          }}
+        />
+      ) : (
+        <span className="layer-name">{st.name}</span>
+      )}
+      <span className="layer-actions">
+        <button
+          title="Stil löschen (Objekte behalten ihr Aussehen)"
+          onClick={(e) => {
+            e.stopPropagation();
+            s().apply('Stil löschen', (d) => deleteStyle(d, st.id));
+          }}
+        >
+          <Icon name="trash" size={13} />
+        </button>
+      </span>
     </div>
   );
 }

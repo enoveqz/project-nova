@@ -40,6 +40,11 @@ export function ContextMenu({ x, y, onClose }: { x: number; y: number; onClose: 
       { label: 'Gruppierung aufheben', shortcut: 'Strg+Umschalt+G', run: A.ungroupSelection, disabled: !anyContainer },
     ],
     [
+      { label: 'Auto-Layout hinzufügen', shortcut: 'Umschalt+A', run: A.autoLayoutSelection, disabled: !has },
+      { label: 'Komponente erstellen', shortcut: 'Strg+Alt+K', run: A.createComponentFromSelection, disabled: !has },
+      { label: 'Von Hauptkomponente lösen', shortcut: 'Strg+Alt+B', run: A.detachSelectedInstances, disabled: !nodes.some((n: any) => n?.instanceOf) },
+    ],
+    [
       { label: 'Ganz nach vorne', shortcut: 'Umschalt+]', run: () => A.arrange('front'), disabled: !has },
       { label: 'Nach vorne', shortcut: ']', run: () => A.arrange('forward'), disabled: !has },
       { label: 'Nach hinten', shortcut: '[', run: () => A.arrange('backward'), disabled: !has },

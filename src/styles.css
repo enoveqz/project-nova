@@ -1947,3 +1947,27 @@ select,
   min-height: 90px;
   resize: vertical;
 }
+
+/* ===== Figma features (auto layout, components, styles, grids) — nova2-figma ===== */
+.al-dir { align-items: center; gap: 4px; }
+.al-dir .num-field { flex: 1; min-width: 0; }
+.al-pad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px; }
+.al-sizing { margin-top: 6px; }
+.mini-field { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.mini-field > span { color: var(--text-3); font-size: 11px; width: 10px; }
+.mini-field .select { flex: 1; min-width: 0; }
+.comp-badge { color: var(--text-2); }
+.comp-icon { color: #9b7bff; }
+.override-row { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.override-row.changed .row-label, .override-row.changed .override-text { color: var(--text); font-weight: 600; }
+.override-text { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--bg-3); color: var(--text-2); font: inherit; }
+.override-row .color-field .hex { width: 64px; }
+.grid-row { padding: 4px 0; border-bottom: 1px solid var(--line); }
+.grid-row:last-of-type { border-bottom: 0; }
+.style-picker { gap: 4px; margin-bottom: 6px; color: var(--text-3); }
+.style-picker .select { flex: 1; min-width: 0; }
+.style-row .style-swatch .hex { display: none; }
+.style-row .style-swatch .color-field { gap: 0; }
+.style-text-preview { width: 22px; text-align: center; color: var(--text); font-size: 14px; }
+.link-btn { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 11px; padding: 0 4px; }
+/* ===== end Figma features ===== */

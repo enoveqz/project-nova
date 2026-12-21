@@ -75,7 +75,74 @@ export interface BaseNode {
   blendMode?: BlendMode;
   // Free-form metadata, e.g. { ai: { prompt, model } } for AI-generated nodes.
   meta?: Record<string, unknown>;
+  /** Sizing inside an auto-layout parent (fill) or of an auto-layout frame itself (hug). Default fixed. */
+  widthMode?: SizingMode;
+  heightMode?: SizingMode;
+  /** Resizing behaviour inside a frame without auto layout. Default left/top. */
+  constraints?: Constraints;
+  /** Linked shared colour style (doc.styles) for the fill. */
+  fillStyleId?: string;
+  /** Linked shared text style (doc.styles). */
+  textStyleId?: string;
 }
+
+// ---------- Figma-style layout / components / styles ----------
+
+export type SizingMode = 'fixed' | 'hug' | 'fill';
+export type LayoutMode = 'none' | 'horizontal' | 'vertical';
+
+export interface AutoLayout {
+  mode: LayoutMode;
+  gap: number;
+  padding: { t: number; r: number; b: number; l: number };
+  align: 'start' | 'center' | 'end' | 'space-between';
+  crossAlign: 'start' | 'center' | 'end' | 'stretch';
+  wrap?: boolean;
+}
+
+export type HConstraint = 'left' | 'right' | 'left-right' | 'center' | 'scale';
+export type VConstraint = 'top' | 'bottom' | 'top-bottom' | 'center' | 'scale';
+export interface Constraints {
+  h: HConstraint;
+  v: VConstraint;
+}
+
+export interface LayoutGrid {
+  type: 'columns' | 'rows' | 'grid';
+  /** Number of columns/rows (columns/rows) – ignored for 'grid'. */
+  count: number;
+  gutter: number;
+  margin: number;
+  /** Cell size for 'grid'. */
+  size: number;
+  color: string;
+  visible: boolean;
+}
+
+/** Per-instance override of a main-component child (keyed by the main child's id). */
+export interface InstanceOverride {
+  text?: string;
+  fill?: Paint;
+  visible?: boolean;
+}
+
+export interface ColorStyle {
+  id: string;
+  name: string;
+  type: 'color';
+  color: string;
+}
+export interface TextStyle {
+  id: string;
+  name: string;
+  type: 'text';
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  lineHeight: number;
+  letterSpacing: number;
+}
+export type SharedStyle = ColorStyle | TextStyle;
 
 export interface RectNode extends BaseNode {
   type: 'rect';
@@ -133,6 +200,14 @@ export interface FrameNode extends BaseNode {
   children: string[];
   radius: number;
   clip: boolean;
+  /** Auto layout (absent or mode 'none' = free positioning). */
+  layout?: AutoLayout;
+  layoutGrids?: LayoutGrid[];
+  /** This frame is a main component. */
+  isComponent?: boolean;
+  /** This frame is an instance of the main component with this id (children are resolved at render). */
+  instanceOf?: string;
+  overrides?: Record<string, InstanceOverride>;
 }
 
 export type SceneNode =
@@ -254,6 +329,8 @@ export interface NovaDocument {
   activePageId: string;
   assets: Record<string, Asset>;
   colorStyles: { id: string; name: string; color: string }[];
+  /** Shared colour and text styles (Figma-like). */
+  styles: SharedStyle[];
   scene3d: Scene3D;
   history: VersionEntry[];
   meta: Record<string, unknown>;
