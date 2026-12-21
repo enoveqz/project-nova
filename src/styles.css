@@ -2575,3 +2575,12 @@ kbd {
 .msg-tools { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity 0.15s; }
 .msg.assistant:hover .msg-tools, .msg-tools:focus-within, .msg-tools .icon-btn.on { opacity: 1; }
 .icon-btn.small { width: 26px; height: 26px; }
+
+/* Voice mode */
+.ai-input .icon-btn.voice-btn.on { color: #fff; background: var(--accent, #0071e3); box-shadow: 0 0 0 calc(var(--lvl, 0) * 6px) color-mix(in srgb, var(--accent, #0071e3) 25%, transparent); transition: box-shadow 0.08s; }
+.voice-bar { display: flex; align-items: center; gap: 10px; margin: 0 12px 6px; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: var(--glass-bg, rgba(120, 120, 120, 0.1)); }
+.voice-bar .link { margin-left: auto; }
+.voice-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent, #0071e3); transition: transform 0.08s; flex: none; }
+.voice-dot.transcribing, .voice-dot.thinking, .voice-dot.loading { animation: voice-pulse 1s ease-in-out infinite; }
+.voice-dot.speaking { background: #ff5102; animation: voice-pulse 0.6s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { opacity: 0.35; } }

@@ -19,6 +19,7 @@ import { registerWebIpc } from './web';
 import { registerFigcraftIpc } from './figcraft';
 import { createKnowledgeStore, registerKnowledgeIpc } from './knowledge';
 import { registerVoiceIpc } from './voice';
+import { registerSttIpc } from './stt';
 import { listModels, pullOllamaModel, streamChat, PROVIDER_DEFAULTS, type ProviderKind } from '../src/ai/providers';
 
 const isDev = !!process.env.NOVA_DEV_URL;
@@ -256,6 +257,7 @@ function registerIpc() {
   registerFigcraftIpc(ipcMain, () => win);
   registerKnowledgeIpc(ipcMain, knowledge, () => win);
   registerVoiceIpc(ipcMain);
+  registerSttIpc(ipcMain);
   ipcMain.handle('project:open', async () => {
     const r = await dialog.showOpenDialog(win!, { filters: [{ name: 'NOVA-Projekt', extensions: ['nova'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return null;

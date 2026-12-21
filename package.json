@@ -68,6 +68,12 @@
     "win": {
       "target": [
         "nsis"
+      ],
+      "extraResources": [
+        {
+          "from": "vendor/whisper/win-x64",
+          "to": "whisper"
+        }
       ]
     },
     "mac": {

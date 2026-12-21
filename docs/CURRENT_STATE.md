@@ -39,3 +39,8 @@
 - Antworten vorlesen über **edge-tts** (Python-Paket des Nutzers, `python -m edge_tts`, LGPL-3.0/MIT; NOVA startet es nur als eigenes Programm mit festen Argumenten, Text per Temp-Datei). Der Text geht an Microsofts Sprachdienst. Ohne edge-tts: Windows-Stimmen (speechSynthesis, offline).
 - Einstellungen → Stimme: Engine, Stimme (u. a. en-US-AndrewNeural aus seinem Skript), Tempo, „Jede Antwort automatisch vorlesen“. Lautsprecher-Knopf unter jeder Antwort. `set_ui` kann voiceAuto/voice/voiceRate setzen.
 - Tests: `tests/voice.test.ts`, `tests/e2e/voice.mjs` (mit `NOVA_PYTHON` auf ein Skript, das `tests/fixtures/fake-edge-tts.mjs` startet). Mit echtem edge-tts nicht getestet (Container erreicht Microsofts Dienst nicht).
+
+## 2026-12-21: Sprachmodus (reden wie mit ChatGPT)
+- Mikrofon-Knopf im Chat startet den **Gesprächsmodus**: zuhören (Sprachpausen-Erkennung, `src/ui/listen.ts`) → lokale Spracherkennung mit **whisper.cpp** (`electron/stt.ts`, MIT, `whisper-cli.exe` v1.8.4 liegt der Windows-Version bei, `vendor/whisper/win-x64`) → Antwort → vorlesen (edge-tts/Windows) → wieder zuhören. Nur an, wenn der Nutzer den Knopf drückt; „Beenden“ stoppt alles.
+- Sprachmodell (Whisper small, 488 MB) lädt NOVA beim ersten Start nach Rückfrage von Hugging Face nach `userData/models/whisper`. Danach läuft die Erkennung offline. Braucht die Visual C++ Runtime (sonst klare Fehlermeldung mit Link).
+- Tests: `tests/listen.test.ts`, `tests/e2e/talk.mjs` (Fake-Mikrofon, Fake-whisper, Fake-edge-tts). Echte Erkennung mit Whisper-Modell noch nicht getestet.

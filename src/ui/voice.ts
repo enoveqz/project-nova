@@ -109,3 +109,17 @@ export async function speak(md: string, id = 'x'): Promise<void> {
   }
   speakSystem(text, rate, token, id);
 }
+
+/** Speaks and resolves once playback ended or was stopped. */
+export async function speakAndWait(md: string, id = 'x'): Promise<void> {
+  await speak(md, id);
+  if (playingId !== id) return;
+  await new Promise<void>((resolve) => {
+    const off = onVoiceChange((p) => {
+      if (p !== id) {
+        off();
+        resolve();
+      }
+    });
+  });
+}

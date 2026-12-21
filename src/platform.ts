@@ -95,6 +95,10 @@ export interface NovaBridge {
   getSettings: () => Promise<AISettings>;
   setSettings: (s: AISettings) => Promise<AISettings>;
   hardware: () => Promise<HardwareInfo>;
+  sttStatus: () => Promise<{ cli: boolean; ready: boolean; models: ('base' | 'small')[]; available: Record<'base' | 'small', { label: string; bytes: number }> }>;
+  sttInstallModel: (reqId: string, model: 'base' | 'small') => Promise<('base' | 'small')[]>;
+  sttTranscribe: (wavBase64: string, lang: string) => Promise<string>;
+  onSttProgress: (cb: (reqId: string, p: { status: string; progress?: number }) => void) => () => void;
   voiceStatus: (recheck?: boolean) => Promise<{ edgeTts: boolean; version: string | null }>;
   voiceSpeak: (text: string, voice: string, rate: number) => Promise<string>;
   knowledgeStatus: () => Promise<KnowledgeSourceInfo[]>;

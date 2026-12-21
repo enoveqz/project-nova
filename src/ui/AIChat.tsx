@@ -12,7 +12,8 @@ import { Markdown } from './Markdown';
 import { useEditor } from '../store/editor';
 import { importImageFile } from './actions';
 import { Icon } from './icons';
-import { onVoiceChange, playingMessage, speak, stopSpeaking } from './voice';
+import { onVoiceChange, playingMessage, speak, speakAndWait, stopSpeaking } from './voice';
+import { ListenAborted, listenOnce, NothingHeard, toBase64 } from './listen';
 import { loadChatMessages, saveChatMessages, useLibrary } from '../store/library';
 
 interface UiMessage {
@@ -44,6 +45,11 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const voiceRef = useRef<AbortController | null>(null);
+  const [voice, setVoice] = useState<'off' | 'loading' | 'listening' | 'transcribing' | 'thinking' | 'speaking'>('off');
+  const [voiceNote, setVoiceNote] = useState('');
+  const [level, setLevel] = useState(0);
   const [settings, setSettings] = useState<AISettings | null>(null);
   const [attachments, setAttachments] = useState<File[]>([]);
   const abortRef = useRef<AbortController | null>(null);
@@ -143,9 +149,11 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
 
   const providerLabel = settings ? `${PROVIDER_DEFAULTS[settings.active].label.split(' (')[0]} · ${settings.providers[settings.active].model}` : '…';
 
-  const send = async (text: string) => {
+  const send = async (text: string): Promise<string> => {
     const req = text.trim();
-    if (!req || busy) return;
+    if (!req || busyRef.current) return '';
+    busyRef.current = true;
+    let finalText = '';
     setInput('');
     const files = attachments;
     setAttachments([]);
@@ -261,9 +269,10 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
         { ...(await promptExtras()), userChanges, knowledge: await searchKnowledge(req) },
       );
       setHistory(newHistory.slice(-20));
-      if (loadPrefs().voiceAuto) {
-        const last = [...newHistory].reverse().find((h) => h.role === 'assistant');
-        const said = last ? visibleText(last.content) : '';
+      const last = [...newHistory].reverse().find((h) => h.role === 'assistant');
+      finalText = last ? visibleText(last.content) : '';
+      if (loadPrefs().voiceAuto && !voiceRef.current) {
+        const said = finalText;
         const lastId = Object.values(roundIds).at(-1) ?? asstId;
         if (said) speak(said, lastId).catch(() => undefined);
       }
@@ -277,9 +286,86 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
       setMessages((m) => m.map((x) => (x.streaming ? { ...x, streaming: false } : x)));
       snapshotRef.current = useEditor.getState().doc;
       setBusy(false);
+      busyRef.current = false;
       abortRef.current = null;
     }
+    return finalText;
   };
+
+  // ---------- Voice mode: listen → transcribe → answer → speak → listen again ----------
+  const stopVoice = () => {
+    voiceRef.current?.abort();
+    voiceRef.current = null;
+    stopSpeaking();
+    setVoice('off');
+    setLevel(0);
+  };
+
+  const ensureSpeechModel = async (): Promise<boolean> => {
+    const b = bridge();
+    if (!b?.sttStatus) {
+      useEditor.getState().notify('Der Sprachmodus geht nur in der Desktop-App.', 'error');
+      return false;
+    }
+    const st = await b.sttStatus();
+    if (!st.cli) {
+      useEditor.getState().notify('Die Spracherkennung fehlt in dieser NOVA-Version.', 'error');
+      return false;
+    }
+    if (st.ready) return true;
+    const mb = Math.round(st.available.small.bytes / 1e6);
+    if (!window.confirm(`Für den Sprachmodus lädt NOVA einmalig ein Spracherkennungs-Modell (Whisper small, ca. ${mb} MB) von Hugging Face. Danach läuft die Erkennung komplett offline auf deinem PC.\nJetzt herunterladen?`)) return false;
+    const reqId = crypto.randomUUID();
+    const off = b.onSttProgress((id, p) => id === reqId && setVoiceNote(p.progress != null ? `${p.status} … ${Math.round(p.progress * 100)} %` : p.status));
+    try {
+      setVoice('loading');
+      await b.sttInstallModel(reqId, 'small');
+      return true;
+    } catch (e: any) {
+      useEditor.getState().notify(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+      return false;
+    } finally {
+      off();
+      setVoiceNote('');
+    }
+  };
+
+  const startVoice = async () => {
+    if (voiceRef.current) return stopVoice();
+    const ac = new AbortController();
+    voiceRef.current = ac;
+    if (!(await ensureSpeechModel()) || ac.signal.aborted) {
+      if (voiceRef.current === ac) stopVoice();
+      return;
+    }
+    const b = bridge()!;
+    while (!ac.signal.aborted) {
+      try {
+        setVoice('listening');
+        const wav = await listenOnce({ signal: ac.signal, maxWaitMs: 60000, onLevel: (l) => setLevel(l) });
+        setLevel(0);
+        setVoice('transcribing');
+        const said = (await b.sttTranscribe(toBase64(wav), 'de')).trim();
+        if (ac.signal.aborted) break;
+        if (!said || said.length < 2) continue;
+        setVoice('thinking');
+        const answer = await send(said);
+        if (ac.signal.aborted) break;
+        if (answer) {
+          setVoice('speaking');
+          await speakAndWait(answer, `voice-${Date.now()}`).catch(() => undefined);
+        }
+      } catch (e: any) {
+        if (ac.signal.aborted || e instanceof ListenAborted) break;
+        if (e instanceof NothingHeard) continue;
+        useEditor.getState().notify(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+        break;
+      }
+    }
+    if (voiceRef.current === ac) stopVoice();
+  };
+  useEffect(() => () => voiceRef.current?.abort(), []);
+  const voiceLabel = { off: '', loading: voiceNote || 'Wird eingerichtet …', listening: 'Ich höre zu …', transcribing: 'Verstehe …', thinking: 'Denke nach …', speaking: 'Spreche …' }[voice];
 
   const style: React.CSSProperties = docked
     ? {}
@@ -332,6 +418,13 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
               ))}
             </div>
           )}
+          {voice !== 'off' && (
+            <div className="voice-bar" role="status">
+              <span className={`voice-dot ${voice}`} style={{ transform: voice === 'listening' ? `scale(${1 + level * 1.6})` : undefined }} />
+              <span>{voiceLabel}</span>
+              <button className="link" onClick={stopVoice}>Beenden</button>
+            </div>
+          )}
           <form
             className="ai-input"
             onSubmit={(e) => {
@@ -355,6 +448,16 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
                 }
               }}
             />
+            <button
+              type="button"
+              className={`icon-btn voice-btn ${voice !== 'off' ? 'on' : ''}`}
+              onClick={startVoice}
+              title={voice !== 'off' ? 'Sprachmodus beenden' : 'Sprachmodus: mit NOVA reden'}
+              aria-label={voice !== 'off' ? 'Sprachmodus beenden' : 'Sprachmodus starten'}
+              style={voice === 'listening' ? ({ '--lvl': String(level) } as React.CSSProperties) : undefined}
+            >
+              <Icon name="mic" size={15} />
+            </button>
             {busy ? (
               <button type="button" className="send-btn stop" onClick={() => abortRef.current?.abort()} title="Stoppen">
                 <Icon name="stop" size={14} />
