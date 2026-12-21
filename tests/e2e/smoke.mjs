@@ -17,7 +17,7 @@ await win.setViewportSize?.({ width: 1600, height: 980 }).catch(() => {});
 await win.waitForSelector('[data-testid=canvas]');
 log('app started:', await win.title());
 const shot = (n) => win.screenshot({ path: `${out}/${n}.png` });
-const store = (fn) => win.evaluate(fn);
+const store = (fn, arg) => win.evaluate(fn, arg);
 
 // Dismiss restore banner if present.
 if (await win.locator('.restore-banner').count()) await win.click('.restore-banner >> text=Verwerfen');
@@ -126,6 +126,111 @@ await win.waitForTimeout(1500);
 const n3d = await store(() => window.__nova.getState().doc.scene3d.order.length);
 log('3D objects:', n3d);
 await shot('05-3d');
+
+// ---------- 3D keyframe animation ----------
+await win.waitForSelector('[data-testid=timeline3d]');
+const sphereId = await store(() => { const s = window.__nova.getState(); const id = s.doc.scene3d.order.find((i) => s.doc.scene3d.objects[i].primitive === 'sphere'); s.setSelection3d([id]); return id; });
+await win.locator('[data-testid=tl-stop]').click();
+await win.waitForTimeout(200);
+// ◆ next to Position sets a keyframe at t=0.
+await win.locator('.right-panel [data-testid=key-position]').click();
+// Auto-Key on, scrub to ~2s on the ruler, then change X in the inspector → second keyframe.
+await win.locator('[data-testid=tl-autokey]').click();
+const ruler = await win.locator('.tl-ruler .tl-lane-inner').boundingBox();
+const dur0 = await store(() => window.__nova.getState().doc.scene3d.animation.duration);
+await win.mouse.click(ruler.x + ruler.width * (2 / dur0), ruler.y + ruler.height / 2);
+const tAfterScrub = await store(() => window.__novaAnim.getState().time);
+log('playhead after ruler click:', tAfterScrub.toFixed(2));
+if (Math.abs(tAfterScrub - 2) > 0.1) throw new Error('ruler scrub failed: ' + tAfterScrub);
+const xField = win.locator('.right-panel .vec-row').first().locator('input').first();
+await xField.fill('3');
+await xField.press('Enter');
+const sphereKeys = await store((id) => window.__nova.getState().doc.scene3d.animation.tracks[id].position.map((k) => [k.t, k.value]), sphereId);
+log('sphere position keys:', JSON.stringify(sphereKeys));
+if (sphereKeys.length !== 2 || Math.abs(sphereKeys[1][1][0] - 3) > 1e-6) throw new Error('auto-key failed');
+await win.locator('[data-testid=tl-autokey]').click();
+// AI tools animate the torus (rotation + colour), the light and the camera.
+const animRes = await store(() => {
+  const s = window.__nova.getState();
+  const torus = s.doc.scene3d.order.find((i) => s.doc.scene3d.objects[i].primitive === 'torus');
+  const light = s.doc.scene3d.lights[1]?.id ?? s.doc.scene3d.lights[0].id;
+  return window.__novaTest.runActions([
+    { tool: 'set_animation', args: { duration: 4, fps: 30, loop: true } },
+    { tool: 'animate', args: { id: torus, property: 'rotation', keyframes: [{ t: 0, value: [0, 0, 0], easing: 'linear' }, { t: 4, value: [0, 360, 0] }] } },
+    { tool: 'animate', args: { id: torus, property: 'color', keyframes: [{ t: 0, value: '#ff3366' }, { t: 3, value: '#33ddff' }] } },
+    { tool: 'animate', args: { id: torus, property: 'position', keyframes: [{ t: 0, value: [1.4, 0.5, 0], easing: 'easeOut' }, { t: 1.5, value: [1.4, 2, 0], easing: 'easeIn' }, { t: 3, value: [1.4, 0.5, 0] }] } },
+    { tool: 'add_keyframe', args: { id: light, property: 'intensity', t: 0, value: 0.4 } },
+    { tool: 'add_keyframe', args: { id: light, property: 'intensity', t: 2, value: 2.5 } },
+    { tool: 'add_keyframe', args: { id: 'camera', property: 'position', t: 0, value: [4, 3.2, 5] } },
+    { tool: 'add_keyframe', args: { id: 'camera', property: 'position', t: 4, value: [5.5, 2.5, 3] } },
+  ]);
+});
+log('AI animation tools:', animRes.map((r) => (r.ok ? 'ok' : 'FAIL ' + r.message)).join(', '));
+if (animRes.some((r) => !r.ok)) throw new Error('AI animation tools failed');
+// Playback: positions in the live three.js scene must change over time.
+const livePos = () => store((id) => { const o = window.__nova3d.objects.get(id); return [o.position.x, o.position.y, o.position.z, window.__novaAnim.getState().time]; }, sphereId);
+await win.locator('[data-testid=tl-stop]').click();
+await win.waitForTimeout(150);
+const p0 = await livePos();
+await win.locator('[data-testid=tl-play]').click();
+await win.waitForTimeout(500);
+const p1 = await livePos();
+await win.waitForTimeout(450);
+const p2 = await livePos();
+log('live sphere pos (x,y,z,t):', [p0, p1, p2].map((p) => p.map((v) => v.toFixed(2)).join(',')).join(' → '));
+if (!(p1[3] > p0[3] && p2[3] > p1[3])) throw new Error('playhead did not advance');
+if (!(p1[0] > p0[0] + 0.05 && p2[0] > p1[0] + 0.05)) throw new Error('animation did not move the object');
+await win.keyboard.press('Space'); // pause via keyboard (3D focused)
+await win.waitForTimeout(100);
+const playingAfterSpace = await store(() => window.__novaAnim.getState().playing);
+log('playing after Space:', playingAfterSpace);
+if (playingAfterSpace) throw new Error('Space did not pause');
+const undoDepth = await store(() => window.__nova.getState().past.length);
+// Scrub to 1.2s and select the torus so its property rows show.
+await store(() => { const s = window.__nova.getState(); window.__novaAnim.getState().setTime(1.2); s.setSelection3d([s.doc.scene3d.order.find((i) => s.doc.scene3d.objects[i].primitive === 'torus')]); });
+await win.waitForTimeout(400);
+// Drag a keyframe in time (undoable), then right-click for the easing menu.
+const kf = win.locator(`[data-testid="kf-${sphereId}-position"]`).nth(1);
+const kb = await kf.boundingBox();
+await win.mouse.move(kb.x + kb.width / 2, kb.y + kb.height / 2);
+await win.mouse.down();
+await win.mouse.move(kb.x + kb.width / 2 + 60, kb.y + kb.height / 2, { steps: 5 });
+await win.mouse.up();
+const movedT = await store((id) => window.__nova.getState().doc.scene3d.animation.tracks[id].position[1].t, sphereId);
+log('dragged keyframe from 2.00s to', movedT.toFixed(2) + 's');
+if (Math.abs(movedT - 2) < 0.05) throw new Error('keyframe drag failed');
+const undoDepth2 = await store(() => window.__nova.getState().past.length);
+if (undoDepth2 !== undoDepth + 1) throw new Error(`playback/drag polluted history: ${undoDepth} → ${undoDepth2}`);
+await kf.click({ button: 'right' });
+await win.waitForSelector('.tl-menu');
+await shot('09-timeline-easing-menu');
+await win.locator('.tl-menu >> text=Stufe (konstant)').click();
+const eas = await store((id) => window.__nova.getState().doc.scene3d.animation.tracks[id].position[1].easing, sphereId);
+log('easing set via menu:', eas);
+await shot('10-timeline');
+await win.locator('[data-testid=timeline3d]').screenshot({ path: `${out}/11-timeline-closeup.png` });
+// Delete key removes the selected keyframe when the timeline is focused.
+await kf.click();
+await win.keyboard.press('Delete');
+const nKeys = await store((id) => window.__nova.getState().doc.scene3d.animation.tracks[id]?.position?.length ?? 0, sphereId);
+const n3dAfter = await store(() => window.__nova.getState().doc.scene3d.order.length);
+log('sphere keys after Delete:', nKeys, '3D objects still', n3dAfter);
+if (nKeys !== 1 || n3dAfter !== n3d) throw new Error('Delete on keyframe failed');
+await win.keyboard.press('Control+z');
+const animRt = await store(() => window.__novaTest.roundTrip() && JSON.stringify(window.__nova.getState().doc.scene3d.animation).length);
+log('animation survives save roundtrip, bytes:', animRt);
+await store(() => window.__novaAnim.getState().setTime(0));
+// PNG frame-sequence export (save dialog stubbed in the main process).
+const zipPath = `${out}/animation-frames.zip`;
+await app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, zipPath);
+await store(() => window.__novaTest.runActions([{ tool: 'set_animation', args: { fps: 8 } }]));
+await win.locator('.timeline3d >> text=PNG-Sequenz').click();
+const { existsSync, readFileSync } = await import('node:fs');
+for (let i = 0; i < 100 && !existsSync(zipPath); i++) await win.waitForTimeout(200);
+const zipBytes = existsSync(zipPath) ? readFileSync(zipPath) : null;
+const frameCount = zipBytes ? zipBytes.readUInt16LE(zipBytes.length - 22 + 10) : 0;
+log('PNG sequence export:', zipBytes ? `${frameCount} frames, ${(zipBytes.length / 1024).toFixed(0)} KB` : 'missing');
+if (frameCount !== 32) throw new Error('frame export failed');
 
 // Render 3D into 2D.
 await win.locator('text=In 2D einfügen').click();

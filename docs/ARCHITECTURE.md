@@ -27,6 +27,13 @@
 - **3D-Szene**: Objekte vom Typ `primitive`, `extrude` (2D-Kontur + Löcher, Tiefe, Fase, Verweis auf Quellknoten) oder `model` (GLB-Asset), plus Lichter, Kamera, Hintergrund.
 - `serialize.ts` validiert beim Laden mit zod, ergänzt Standardwerte, entfernt verwaiste Verweise und lehnt neuere Formatversionen ab.
 
+## 3D-Animation (`src/core/animation.ts`, `src/store/anim.ts`, `src/ui/Timeline3D.tsx`)
+
+- `scene3d.animation` (optional): `duration`, `fps`, `loop`, `tracks[zielId][eigenschaft] = Keyframe[]` mit `{ t, value, easing }`. Ziel ist eine 3D-Objekt-id, eine Licht-id oder `__camera`. Das Easing eines Keys gilt bis zum nächsten Key.
+- `animation.ts` ist rein: `sample` (Vektoren/Drehung pro Achse, Farben in linearem RGB, Booleans gestuft), `evaluateScene`, Keyframe-Bearbeitung, `applyAnimatedEdit` (Inspektor/Gizmo: animierte Eigenschaften und Auto-Key schreiben Keyframes an der Abspielposition).
+- Abspielposition, Wiedergabe, Auto-Key und Key-Auswahl liegen in `store/anim.ts` (nicht im Undo-Verlauf). Keyframe-Änderungen laufen über `apply` und sind rückgängig machbar.
+- Der `AnimationDriver` im Viewport setzt die Werte per `useFrame` direkt auf die three.js-Objekte – ohne React-Re-Render. PNG-Sequenz-Export bündelt alle Frames als ZIP (`core/zip.ts`).
+
 ## Zustand und Verlauf (`src/store/editor.ts`)
 
 Jede Änderung läuft über `apply(label, fn)`. Dank immer ist jeder Schritt ein unveränderlicher Schnappschuss; Undo/Redo tauscht nur Referenzen (max. 200 Schritte). Gesten (Ziehen, Skalieren) nutzen `begin → preview → commit`, damit eine Geste genau ein Undo-Schritt ist. Gleichartige Änderungen innerhalb einer Sekunde (z. B. Pfeiltasten) werden zusammengefasst.

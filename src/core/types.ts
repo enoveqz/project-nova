@@ -180,6 +180,8 @@ export interface Material3D {
   opacity: number;
   wireframe: boolean;
   textureAssetId?: string | null;
+  /** Strength of the emissive colour (default: 1 if emissive is not black, else 0). */
+  emissiveIntensity?: number;
 }
 
 export interface Transform3D {
@@ -235,6 +237,43 @@ export interface Scene3D {
   lights: Light3D[];
   background: string;
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
+  /** Keyframe animation (optional; older files have none). */
+  animation?: Animation3D;
+}
+
+// ---------- 3D animation ----------
+
+export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'step';
+export type KeyValue = number | [number, number, number] | string | boolean;
+
+/** A keyframe; its easing applies to the segment towards the next keyframe. */
+export interface Keyframe {
+  t: number; // seconds
+  value: KeyValue;
+  easing: Easing;
+}
+
+export type AnimProperty =
+  | 'position'
+  | 'rotation'
+  | 'scale'
+  | 'color'
+  | 'opacity'
+  | 'metalness'
+  | 'roughness'
+  | 'emissive'
+  | 'emissiveIntensity'
+  | 'visible'
+  | 'intensity'
+  | 'target'
+  | 'fov';
+
+export interface Animation3D {
+  duration: number; // seconds
+  fps: number;
+  loop: boolean;
+  /** targetId (object id, light id or "__camera") → property → keyframes sorted by t. */
+  tracks: Record<string, Partial<Record<AnimProperty, Keyframe[]>>>;
 }
 
 export interface VersionEntry {

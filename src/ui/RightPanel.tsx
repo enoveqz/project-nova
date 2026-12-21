@@ -6,6 +6,10 @@ import { useEditor } from '../store/editor';
 import * as A from './actions';
 import { ColorField, NumberField, Section, Select, Slider } from './fields';
 import { Icon } from './icons';
+import { CAMERA_ID, applyAnimatedEdit, emissiveIntensityOf, valueAt } from '../core/animation';
+import type { AnimProperty } from '../core/types';
+import { useAnim } from '../store/anim';
+import { KeyButton, useInspectorTime } from './KeyButton';
 
 const FONTS = [
   { value: DEFAULT_FONT, label: 'Inter / System' },
@@ -339,8 +343,16 @@ function Props3D() {
   const sel = useEditor((s) => s.selection3d);
   const objs = sel.map((id) => scene.objects[id]).filter(Boolean) as Object3D[];
   const s = useEditor.getState;
-  const patch = (fn: (o: Object3D) => void, key: string) =>
-    s().apply('3D-Eigenschaft', (d) => sel.forEach((id) => d.scene3d.objects[id] && fn(d.scene3d.objects[id])), key + sel.join(','));
+  // Animation-aware: animated properties (or all, with Auto-Key) get a keyframe at the playhead.
+  const patch = (fn: (o: Object3D) => void, key: string) => {
+    const { time, autoKey } = useAnim.getState();
+    s().apply('3D-Eigenschaft', (d) => applyAnimatedEdit<Object3D>(d.scene3d, sel, time, autoKey, fn, (sc, id) => sc.objects[id]), key + sel.join(','));
+  };
+  const t = useInspectorTime();
+  const patchLight = (id: string, p: Partial<Light3D>) => {
+    const { time, autoKey } = useAnim.getState();
+    s().apply('Licht', (d) => applyAnimatedEdit<Light3D>(d.scene3d, [id], time, autoKey, (l) => Object.assign(l, p), (sc, i) => sc.lights.find((l) => l.id === i)), 'light' + id);
+  };
 
   if (!objs.length)
     return (
@@ -352,23 +364,37 @@ function Props3D() {
           </div>
         </Section>
         <Section title="Lichter">
-          {scene.lights.map((l, i) => (
-            <LightProps key={l.id} light={l} onChange={(p) => s().apply('Licht', (d) => Object.assign(d.scene3d.lights[i], p), 'light' + l.id)} />
+          {scene.lights.map((l) => (
+            <LightProps
+              key={l.id}
+              light={{ ...l, intensity: valueAt(scene, l.id, 'intensity', t) as number, color: valueAt(scene, l.id, 'color', t) as string }}
+              onChange={(p) => patchLight(l.id, p)}
+            />
           ))}
+        </Section>
+        <Section title="Kamera">
+          <div className="row anim-row">
+            <span className="row-label grow">Aktuelle Ansicht als Keyframe</span>
+            <KeyButton ids={[CAMERA_ID]} props={['position', 'target']} title="Kamera-Position und -Ziel an der aktuellen Zeit speichern" />
+          </div>
         </Section>
         <Section title="Steuerung">
           <ul className="shortcuts">
             <li>Linke Maustaste: Drehen · Rechte: Verschieben · Rad: Zoom</li>
             <li><kbd>W</kbd> Bewegen <kbd>E</kbd> Drehen <kbd>R</kbd> Skalieren</li>
             <li><kbd>Entf</kbd> Löschen <kbd>Strg+D</kbd> Duplizieren</li>
+            <li><kbd>Leertaste</kbd> Animation abspielen · <kbd>◆</kbd> Keyframe setzen</li>
           </ul>
         </Section>
       </div>
     );
 
   const o = objs[0];
+  // Values shown are the animated values at the playhead.
+  const at = <V,>(p: AnimProperty) => valueAt(scene, o.id, p, t) as V;
+  const key = (p: AnimProperty) => <KeyButton ids={sel.filter((id) => scene.objects[id])} prop={p} />;
   const vec = (label: string, v: [number, number, number], key: 'position' | 'rotation' | 'scale', mul = 1, step = 0.05) => (
-    <div className="vec-row">
+    <div className="vec-row anim-row">
       <span className="row-label">{label}</span>
       {(['X', 'Y', 'Z'] as const).map((ax, i) => (
         <NumberField
@@ -386,18 +412,23 @@ function Props3D() {
           }
         />
       ))}
+      <KeyButton ids={sel.filter((id) => scene.objects[id])} prop={key} />
     </div>
   );
-  const m = o.material;
+  const m = { ...o.material, color: at<string>('color'), metalness: at<number>('metalness'), roughness: at<number>('roughness'), opacity: at<number>('opacity'), emissive: at<string>('emissive') };
   return (
     <div className="props">
       <div className="props-title">
         <span className="type-pill">{o.kind === 'primitive' ? o.primitive : o.kind === 'extrude' ? 'Extrusion' : 'Modell'}</span> {objs.length > 1 ? `${objs.length} Objekte` : o.name}
       </div>
       <Section title="Transformation">
-        {vec('Position', o.position, 'position')}
-        {vec('Drehung°', o.rotation, 'rotation', R2D, 1)}
-        {vec('Skalierung', o.scale, 'scale')}
+        {vec('Position', at('position'), 'position')}
+        {vec('Drehung°', at('rotation'), 'rotation', R2D, 1)}
+        {vec('Skalierung', at('scale'), 'scale')}
+        <label className="check-row anim-row">
+          <input type="checkbox" checked={at<boolean>('visible')} onChange={(e) => patch((x) => { x.visible = e.target.checked; }, 'vis')} /> <span className="grow">Sichtbar</span>
+          {key('visible')}
+        </label>
       </Section>
       {o.kind === 'extrude' && (
         <Section title="Extrusion">
@@ -408,16 +439,31 @@ function Props3D() {
         </Section>
       )}
       <Section title="Material">
-        <div className="row">
+        <div className="row anim-row">
           <span className="row-label">Farbe</span>
           <ColorField value={m.color} onChange={(c) => patch((x) => { x.material.color = c; }, 'mc')} />
+          {key('color')}
         </div>
-        <Slider label="Metallisch" value={m.metalness} min={0} max={1} step={0.01} onChange={(v) => patch((x) => { x.material.metalness = v; }, 'mm')} />
-        <Slider label="Rauheit" value={m.roughness} min={0} max={1} step={0.01} onChange={(v) => patch((x) => { x.material.roughness = v; }, 'mr')} />
-        <Slider label="Deckkraft" value={m.opacity} min={0.05} max={1} step={0.01} onChange={(v) => patch((x) => { x.material.opacity = v; }, 'mo')} />
-        <div className="row">
+        <div className="anim-row">
+          <Slider label="Metallisch" value={m.metalness} min={0} max={1} step={0.01} onChange={(v) => patch((x) => { x.material.metalness = v; }, 'mm')} />
+          {key('metalness')}
+        </div>
+        <div className="anim-row">
+          <Slider label="Rauheit" value={m.roughness} min={0} max={1} step={0.01} onChange={(v) => patch((x) => { x.material.roughness = v; }, 'mr')} />
+          {key('roughness')}
+        </div>
+        <div className="anim-row">
+          <Slider label="Deckkraft" value={m.opacity} min={0.05} max={1} step={0.01} onChange={(v) => patch((x) => { x.material.opacity = v; }, 'mo')} />
+          {key('opacity')}
+        </div>
+        <div className="row anim-row">
           <span className="row-label">Leuchten</span>
           <ColorField value={m.emissive} onChange={(c) => patch((x) => { x.material.emissive = c; }, 'me')} />
+          {key('emissive')}
+        </div>
+        <div className="anim-row">
+          <Slider label="Leuchtstärke" value={at<number>('emissiveIntensity') ?? emissiveIntensityOf(o)} min={0} max={10} step={0.05} onChange={(v) => patch((x) => { x.material.emissiveIntensity = v; }, 'mei')} />
+          {key('emissiveIntensity')}
         </div>
         <label className="check-row">
           <input type="checkbox" checked={m.wireframe} onChange={(e) => patch((x) => { x.material.wireframe = e.target.checked; }, 'mw')} /> Drahtgitter
@@ -456,12 +502,16 @@ function TextureControl({ objId }: { objId: string }) {
 function LightProps({ light, onChange }: { light: Light3D; onChange: (p: Partial<Light3D>) => void }) {
   return (
     <div className="light-props">
-      <div className="row">
+      <div className="row anim-row">
         <Icon name="bulb" size={14} />
         <span className="row-label grow">{light.name}</span>
         <ColorField value={light.color} onChange={(c) => onChange({ color: c })} />
+        <KeyButton ids={[light.id]} prop="color" />
       </div>
-      <Slider label="Intensität" value={light.intensity} min={0} max={light.kind === 'point' ? 40 : 5} step={0.05} onChange={(v) => onChange({ intensity: v })} />
+      <div className="anim-row">
+        <Slider label="Intensität" value={light.intensity} min={0} max={light.kind === 'point' ? 40 : 5} step={0.05} onChange={(v) => onChange({ intensity: v })} />
+        <KeyButton ids={[light.id]} prop="intensity" />
+      </div>
     </div>
   );
 }

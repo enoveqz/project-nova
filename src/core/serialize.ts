@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sanitizeAnimation } from './animation';
 import { createScene3D } from './factory';
 import { FORMAT_VERSION, type NovaDocument } from './types';
 
@@ -65,6 +66,8 @@ export function parseDocument(json: string): NovaDocument {
 function migrate(d: any): NovaDocument {
   if (d.version > FORMAT_VERSION) throw new DocumentError(`Datei stammt aus einer neueren NOVA-Version (Format ${d.version}).`);
   d.scene3d ??= createScene3D();
+  // Animation is optional (older files have none); drop broken/dangling tracks.
+  sanitizeAnimation(d.scene3d);
   d.colorStyles ??= [];
   d.history ??= [];
   d.meta ??= {};

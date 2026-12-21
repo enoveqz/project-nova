@@ -1,6 +1,7 @@
 // Developer/test hooks (used by the E2E smoke test and handy in DevTools).
 import { executeActions, type Action } from './ai/tools';
 import { parseDocument, serializeDocument } from './core/serialize';
+import { useAnim } from './store/anim';
 import { useEditor } from './store/editor';
 import { zoomToFit } from './ui/App';
 
@@ -8,10 +9,13 @@ declare global {
   interface Window {
     __nova?: typeof useEditor;
     __novaTest?: Record<string, (...a: any[]) => unknown>;
+    __novaAnim?: typeof useAnim;
+    __nova3d?: any;
   }
 }
 
 window.__nova = useEditor;
+window.__novaAnim = useAnim;
 window.__novaTest = {
   runActions: (actions: Action[]) => {
     let results: unknown[] = [];
