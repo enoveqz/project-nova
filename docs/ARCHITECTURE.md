@@ -56,3 +56,10 @@ Anbieter (`providers.ts`): Ollama (NDJSON-Streaming), OpenAI-kompatibel (SSE), A
 - `contextIsolation`, `sandbox`, keine `nodeIntegration`, strikte CSP, Navigation blockiert, externe Links nur `https` im Systembrowser.
 - Die KI kann nur die 25 typisierten Tools aufrufen; kein `eval`, keine Dateisystem- oder Netzwerkzugriffe.
 - SVG-Import parst nur Geometrie und Text; Skripte und externe Ressourcen werden ignoriert.
+
+## App-Shell und Bibliothek (NOVA 2)
+
+- **Layout** (`src/ui/App.tsx`): Seitenleiste (`Sidebar.tsx`) · Chat-Bereich (`AIChat` angedockt, Breite per Trenner) · Leinwand-Karte (`TopBar`, `LeftPanel`, Bühne, `RightPanel`). Chat und Leinwand sind einzeln einklappbar (nur Chat = zentrierte Spalte wie Claude). Layout, Panels und Design (`theme: system|light|dark`) liegen in `src/ui/prefs.ts`; das Design wird als `data-theme` auf `<html>` gesetzt.
+- **Design-Tokens** (`src/styles.css`): helle/dunkle Flächen, Akzent `#0071e3`, Orange/Grün/Gelb als Signalfarben, Glas ohne Rand/Glow, Radius 10 px, Steuerelemente 32 px. Alte Variablen (`--bg-1`, `--line` …) bleiben als Aliase.
+- **Bibliothek** (`src/store/library.ts`, `electron/library.ts`): Projekte (Ordner) → Chats. Jeder Chat ist ein eigenes Dokument. Ablage unter `userData/library/`: `index.json`, `chats/<id>.nova` (Dokument, Autosave 1,5 s nach der letzten Änderung) und `chats/<id>.chat.json` (Gesprächsverlauf, nach jeder Antwort). IDs werden geprüft (`/^[a-z0-9-]{6,64}$/i`), Schreiben ist atomar. Im Browser dient `localStorage` als Ersatz. E2E-Läufe (`NOVA_E2E=1`) nutzen eine frische `library-e2e/`.
+- „Öffnen“ lädt eine `.nova`-Datei immer als **neuen Chat**, damit kein bestehender Chat überschrieben wird.

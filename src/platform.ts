@@ -31,6 +31,24 @@ export interface HardwareInfo {
   vramGb?: number;
 }
 
+export interface LibraryProject {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface LibraryChat {
+  id: string;
+  title: string;
+  projectId: string | null;
+  updatedAt: number;
+}
+
+export interface LibraryIndex {
+  projects: LibraryProject[];
+  chats: LibraryChat[];
+}
+
 export interface NovaBridge {
   isElectron: true;
   openProject: () => Promise<{ path: string; content: string } | null>;
@@ -58,6 +76,13 @@ export interface NovaBridge {
   aiListModels: () => Promise<ModelInfo[]>;
   aiPull: (reqId: string, model: string) => Promise<void>;
   onAiPull: (cb: (reqId: string, p: { status: string; progress?: number }) => void) => () => void;
+  libraryReadIndex: () => Promise<LibraryIndex | null>;
+  libraryWriteIndex: (index: LibraryIndex) => Promise<LibraryIndex>;
+  libraryReadDoc: (id: string) => Promise<string | null>;
+  libraryWriteDoc: (id: string, content: string) => Promise<void>;
+  libraryReadChat: (id: string) => Promise<string | null>;
+  libraryWriteChat: (id: string, content: string) => Promise<void>;
+  libraryDelete: (id: string) => Promise<void>;
   setTitle: (t: string) => void;
   notify: (title: string, body: string) => void;
   onMenu: (cb: (cmd: string) => void) => () => void;
@@ -236,3 +261,72 @@ export async function loadAutosave(): Promise<string | null> {
   if (b) return b.loadAutosave();
   return localStorage.getItem(LS_AUTOSAVE);
 }
+
+// ---------- Chat library (Electron: userData/library, browser: localStorage) ----------
+
+const LIB_ID = /^[a-z0-9-]{6,64}$/i;
+const LS_LIB = 'nova.library';
+const lsGet = (k: string) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const lsSet = (k: string, v: string) => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* quota exceeded (large embedded images) – ignored in browser mode */
+  }
+};
+const libId = (id: string) => {
+  if (!LIB_ID.test(id)) throw new Error('Ungültige Chat-ID');
+  return id;
+};
+
+export const library = {
+  async readIndex(): Promise<LibraryIndex | null> {
+    const b = bridge();
+    if (b) return b.libraryReadIndex();
+    try {
+      const raw = lsGet(`${LS_LIB}.index`);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  },
+  async writeIndex(index: LibraryIndex): Promise<void> {
+    const b = bridge();
+    if (b) return void (await b.libraryWriteIndex(index));
+    lsSet(`${LS_LIB}.index`, JSON.stringify(index));
+  },
+  async readDoc(id: string): Promise<string | null> {
+    const b = bridge();
+    return b ? b.libraryReadDoc(libId(id)) : lsGet(`${LS_LIB}.doc.${libId(id)}`);
+  },
+  async writeDoc(id: string, content: string): Promise<void> {
+    const b = bridge();
+    if (b) return b.libraryWriteDoc(libId(id), content);
+    lsSet(`${LS_LIB}.doc.${libId(id)}`, content);
+  },
+  async readChat(id: string): Promise<string | null> {
+    const b = bridge();
+    return b ? b.libraryReadChat(libId(id)) : lsGet(`${LS_LIB}.chat.${libId(id)}`);
+  },
+  async writeChat(id: string, content: string): Promise<void> {
+    const b = bridge();
+    if (b) return b.libraryWriteChat(libId(id), content);
+    lsSet(`${LS_LIB}.chat.${libId(id)}`, content);
+  },
+  async remove(id: string): Promise<void> {
+    const b = bridge();
+    if (b) return b.libraryDelete(libId(id));
+    try {
+      localStorage.removeItem(`${LS_LIB}.doc.${id}`);
+      localStorage.removeItem(`${LS_LIB}.chat.${id}`);
+    } catch {
+      /* ignore */
+    }
+  },
+};

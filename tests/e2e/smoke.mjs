@@ -23,6 +23,9 @@ const store = (fn) => win.evaluate(fn);
 if (await win.locator('.restore-banner').count()) await win.click('.restore-banner >> text=Verwerfen');
 
 await shot('01-empty');
+// Draw with the chat collapsed (full-width canvas), as a designer would.
+await store(() => window.__nova.getState().toggle('chatOpen'));
+await win.waitForTimeout(200);
 const canvas = win.locator('[data-testid=canvas]');
 const box = await canvas.boundingBox();
 const at = (x, y) => ({ x: box.x + x, y: box.y + y });
@@ -144,6 +147,7 @@ await shot('07-settings');
 await win.keyboard.press('Escape');
 
 // Chat: sending without a running model should fail gracefully.
+await store(() => window.__nova.getState().toggle('chatOpen'));
 await win.locator('.ai-input textarea').fill('Mach die Überschrift größer');
 await win.locator('.ai-input textarea').press('Enter');
 await win.waitForSelector('.msg.system.error', { timeout: 15000 });

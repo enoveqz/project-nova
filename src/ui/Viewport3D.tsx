@@ -255,7 +255,7 @@ function SceneContents({ tmode }: { tmode: TMode }) {
       )}
       <OrbitControls ref={orbit} makeDefault target={scene.camera.target} enableDamping dampingFactor={0.12} />
       <GizmoHelper alignment="bottom-right" margin={[72, 72]}>
-        <GizmoViewport axisColors={['#ff5f57', '#34c77b', '#5560ff']} labelColor="#0f1013" />
+        <GizmoViewport axisColors={['#ff5102', '#00b982', '#0071e3']} labelColor="#0f1013" />
       </GizmoHelper>
     </>
   );
@@ -401,7 +401,7 @@ function SelectionOutline() {
   });
   return (
     <mesh ref={parentRef} geometry={geo ?? undefined} scale={1.03} userData={{ helper: true }} raycast={() => null}>
-      <meshBasicMaterial color="#5560ff" side={THREE.BackSide} transparent opacity={0.9} />
+      <meshBasicMaterial color="#0071e3" side={THREE.BackSide} transparent opacity={0.9} />
     </mesh>
   );
 }
@@ -415,7 +415,7 @@ function SelectionBox() {
     const box = new THREE.Box3().setFromObject(parent);
     const inv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
     box.applyMatrix4(inv);
-    const helper = new THREE.Box3Helper(box, new THREE.Color('#5560ff'));
+    const helper = new THREE.Box3Helper(box, new THREE.Color('#0071e3'));
     helper.userData.helper = true;
     group.current!.add(helper);
     ref.current = helper;

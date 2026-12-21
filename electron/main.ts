@@ -3,7 +3,7 @@
 // (encrypted with the OS keychain via safeStorage), and all network calls to
 // AI providers, so secrets never reach the renderer.
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell } from 'electron';
 
 // Allow the software WebGL fallback on machines whose GPU is blocklisted.
 // NOVA only loads its own bundled pages, so this does not expose untrusted web content.
@@ -13,6 +13,7 @@ import { cpus, freemem, totalmem } from 'node:os';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import * as mcp from './mcp';
+import { registerLibraryIpc } from './library';
 import { listModels, pullOllamaModel, streamChat, PROVIDER_DEFAULTS, type ProviderKind } from '../src/ai/providers';
 
 const isDev = !!process.env.NOVA_DEV_URL;
@@ -161,7 +162,7 @@ function createWindow() {
     height: 980,
     minWidth: 1100,
     minHeight: 700,
-    backgroundColor: '#0a0a0f',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1012' : '#efefef',
     title: 'NOVA',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     show: false,
@@ -462,6 +463,7 @@ function registerIpc() {
 
 app.whenReady().then(() => {
   registerIpc();
+  registerLibraryIpc();
   buildMenu();
   createWindow();
   connectEnabledMcp();

@@ -9,6 +9,7 @@ import { Markdown } from './Markdown';
 import { useEditor } from '../store/editor';
 import { importImageFile } from './actions';
 import { Icon } from './icons';
+import { loadChatMessages, saveChatMessages, useLibrary } from '../store/library';
 
 interface UiMessage {
   id: string;
@@ -43,6 +44,32 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
   const [attachments, setAttachments] = useState<File[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Library: each chat keeps its own conversation (loaded on switch, saved after each send).
+  const chatId = useLibrary((s) => s.activeChatId);
+  const pendingSave = useRef(false);
+  useEffect(() => {
+    abortRef.current?.abort();
+    pendingSave.current = false;
+    setMessages([]);
+    setHistory([]);
+    if (!chatId) return;
+    let live = true;
+    loadChatMessages<{ messages?: UiMessage[]; history?: ChatMessage[] }>(chatId).then((d) => {
+      if (!live || !d) return;
+      setMessages(Array.isArray(d.messages) ? d.messages : []);
+      setHistory(Array.isArray(d.history) ? d.history : []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [chatId]);
+  useEffect(() => {
+    if (busy || !pendingSave.current || !chatId) return;
+    pendingSave.current = false;
+    const stored = messages.map(({ streaming, attachments, ...m }) => ({ ...m, attachments: attachments?.map((a) => ({ name: a.name })) }));
+    saveChatMessages(chatId, { messages: stored, history }, messages.find((m) => m.role === 'user')?.text);
+  }, [busy, chatId, messages, history]);
 
   useEffect(() => {
     getSettings().then(setSettings);
@@ -98,7 +125,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
   const startDockResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const sx = e.clientX;
-    const w0 = loadPrefs().chatWidth ?? 440;
+    const w0 = loadPrefs().chatWidth ?? 400;
     const move = (ev: PointerEvent) => updatePrefs({ chatWidth: w0 + ev.clientX - sx });
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -141,6 +168,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
     const asstId = crypto.randomUUID();
     setMessages((m) => [...m, userMsg, { id: asstId, role: 'assistant', text: '', streaming: true }]);
     setBusy(true);
+    pendingSave.current = true;
     const ac = new AbortController();
     abortRef.current = ac;
     const model = settings ? settings.providers[settings.active].model : '';
@@ -241,41 +269,19 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
   return (
     <div className={`ai-chat ${docked ? 'docked' : 'glass'} ${minimized && !docked ? 'min' : ''}`} style={style} role="dialog" aria-label="KI-Assistent" onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
       <div className="ai-head" onPointerDown={docked ? undefined : startDrag} onDoubleClick={docked ? undefined : () => setMaximized((m) => !m)}>
-        <span className="ai-orb" data-busy={busy} />
-        <div className="ai-title">
-          <b>Assistent</b>
-          <button className="ai-model" onClick={onOpenSettings} title="Modell wählen">
-            {providerLabel} <Icon name="chevronDown" size={11} />
-          </button>
-        </div>
-        <div className="ai-head-actions">
-          {settings && (
-            <select
-              className="select tiny"
-              value={settings.active}
-              title="Anbieter wechseln"
-              onChange={async (e) => {
-                const next = await saveSettings({ ...settings, active: e.target.value as any });
-                setSettings(next);
-              }}
-            >
-              <option value="ollama">Lokal (Ollama)</option>
-              <option value="openai">Lokal/Server (OpenAI-API)</option>
-              <option value="anthropic">Cloud (Claude)</option>
-            </select>
-          )}
-          <button className="icon-btn" onClick={() => updatePrefs({ chatDocked: !docked })} title={docked ? 'Als schwebendes Fenster lösen' : 'Links andocken'}>
-            <Icon name={docked ? 'restore' : 'maximize'} size={13} />
-          </button>
-          {!docked && (
+        <button className="ai-model" onClick={onOpenSettings} title="Modell wählen" data-busy={busy}>
+          {providerLabel} <Icon name="chevronDown" size={11} />
+        </button>
+        {!docked && (
+          <div className="ai-head-actions">
             <button className="icon-btn" onClick={() => { setMinimized(!minimized); setMaximized(false); }} title={minimized ? 'Wiederherstellen' : 'Minimieren'}>
               <Icon name="minimize" size={14} />
             </button>
-          )}
-          <button className="icon-btn" onClick={() => useEditor.getState().toggle('chatOpen')} title="Schließen (Strg+J)">
-            <Icon name="close" size={14} />
-          </button>
-        </div>
+            <button className="icon-btn" onClick={() => useEditor.getState().toggle('chatOpen')} title="Schließen (Strg+J)">
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        )}
       </div>
       {(docked || !minimized) && (
         <>

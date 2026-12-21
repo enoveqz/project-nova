@@ -1,19 +1,22 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { selectionBounds } from '../core/geometry';
 import { activePage } from '../core/ops';
-import { parseDocument, serializeDocument } from '../core/serialize';
-import { autosave, bridge, loadAutosave } from '../platform';
+import { bridge } from '../platform';
 import { useEditor } from '../store/editor';
+import { openFileAsChat, useLibrary } from '../store/library';
 import * as A from './actions';
 import { AIChat } from './AIChat';
-import { applyPrefs, loadPrefs } from './prefs';
+import { applyPrefs, updatePrefs } from './prefs';
 import { Canvas2D } from './Canvas2D';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ExportDialog, SettingsDialog } from './Dialogs';
 import { LeftPanel } from './LeftPanel';
 import { RightPanel } from './RightPanel';
 import { Toolbar, TOOL_KEYS } from './Toolbar';
-import { TopBar, zoomBy, zoomTo } from './TopBar';
+import { prefsLayout, ThemeToggle, TopBar, zoomBy, zoomTo } from './TopBar';
+import { Sidebar } from './Sidebar';
+import { SIcon } from './shellIcons';
+import { Icon } from './icons';
 
 // The 3D engine (three.js) is only loaded when the 3D workspace is opened.
 const Viewport3D = lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
@@ -32,43 +35,29 @@ export function zoomToFit(ids?: string[]) {
 export function App() {
   const mode = useEditor((s) => s.mode);
   const chatOpen = useEditor((s) => s.chatOpen);
-  const [docked, setDocked] = useState(() => loadPrefs().chatDocked !== false);
+  const ready = useLibrary((s) => s.ready);
+  const [layout, setLayout] = useState(prefsLayout);
   useEffect(() => {
     applyPrefs();
-    const on = () => setDocked(loadPrefs().chatDocked !== false);
+    useLibrary.getState().init();
+    const on = () => setLayout(prefsLayout());
     window.addEventListener('nova:prefs-changed', on);
-    return () => window.removeEventListener('nova:prefs-changed', on);
+    // Fit the canvas to a chat's design when it is opened.
+    const opened = () => setTimeout(() => activePage(useEditor.getState().doc).rootIds.length && zoomToFit(), 60);
+    window.addEventListener('nova:chat-opened', opened);
+    return () => {
+      window.removeEventListener('nova:prefs-changed', on);
+      window.removeEventListener('nova:chat-opened', opened);
+    };
   }, []);
   const toast = useEditor((s) => s.toast);
   const docName = useEditor((s) => s.doc.name);
   const status = useEditor((s) => s.saveStatus);
   const [dialog, setDialog] = useState<'export' | 'settings' | null>(null);
-  const [restore, setRestore] = useState<string | null>(null);
   const [toastVisible, setToastVisible] = useState(false);
 
-  // Offer to restore the last autosave on start.
   useEffect(() => {
-    loadAutosave().then((c) => {
-      if (!c) return;
-      try {
-        const d = parseDocument(c);
-        if (Object.values(d.pages).some((p) => p.rootIds.length) || d.scene3d.order.length) setRestore(c);
-      } catch {
-        /* ignore corrupt autosave */
-      }
-    });
-  }, []);
-
-  // Autosave 1.5 s after the last change (local-first: survives crashes).
-  const doc = useEditor((s) => s.doc);
-  useEffect(() => {
-    if (restore) return;
-    const t = setTimeout(() => autosave(serializeDocument(doc)), 1500);
-    return () => clearTimeout(t);
-  }, [doc, restore]);
-
-  useEffect(() => {
-    bridge()?.setTitle(`${status === 'unsaved' ? '● ' : ''}${docName} – NOVA`);
+    bridge()?.setTitle(`${docName} – NOVA`);
     document.title = `${docName} – NOVA`;
   }, [docName, status]);
 
@@ -79,16 +68,21 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const newChat = () => {
+    const lib = useLibrary.getState();
+    lib.newChat(lib.chats.find((c) => c.id === lib.activeChatId)?.projectId ?? null);
+  };
+
   // Native menu commands (Electron).
   useEffect(() => {
     const b = bridge();
     if (!b) return;
     return b.onMenu((cmd) => {
       const s = useEditor.getState();
-      if (cmd.startsWith('openPath:')) return A.openProject(cmd.slice(9));
+      if (cmd.startsWith('openPath:')) return void openFileAsChat(cmd.slice(9));
       const map: Record<string, () => void> = {
-        new: A.newProject,
-        open: () => A.openProject(),
+        new: newChat,
+        open: () => openFileAsChat(),
         save: () => A.saveProject(),
         saveAs: () => A.saveProject(true),
         github: () => A.pushToGitHub(),
@@ -128,8 +122,8 @@ export function App() {
       if (mod && k === 'z') return handled(), e.shiftKey ? s.redo() : s.undo();
       if (mod && k === 'y') return handled(), s.redo();
       if (mod && k === 's') return handled(), A.saveProject(e.shiftKey);
-      if (mod && k === 'o') return handled(), A.openProject();
-      if (mod && k === 'n') return handled(), A.newProject();
+      if (mod && k === 'o') return handled(), openFileAsChat();
+      if (mod && k === 'n') return handled(), newChat();
       if (mod && k === 'j') return handled(), s.toggle('chatOpen');
       if (mod && k === '1') return handled(), s.setMode('2d');
       if (mod && k === '2') return handled(), s.setMode('3d');
@@ -206,48 +200,73 @@ export function App() {
     };
   }, []);
 
+  const { canvasOpen, leftOpen, rightOpen, sidebarCollapsed } = layout;
+  const chatVisible = chatOpen;
+  const canvasVisible = canvasOpen || !chatOpen;
+  const shell = chatVisible && canvasVisible ? 'split' : chatVisible ? 'chat-only' : 'canvas-only';
+
   return (
     <div className="app">
-      <TopBar onExport={() => setDialog('export')} onSettings={() => setDialog('settings')} />
-      <div className="workspace">
-        {docked && chatOpen && <AIChat docked onOpenSettings={() => setDialog('settings')} />}
-        <LeftPanel />
-        <main className="stage">
-          {mode === '2d' ? (
-            <>
-              <Canvas2D />
-              <Toolbar />
-            </>
-          ) : (
-            <ErrorBoundary title="3D-Ansicht konnte nicht starten" onBack={() => useEditor.getState().setMode('2d')}>
-              <Suspense fallback={<div className="loading-3d">3D-Engine wird geladen…</div>}>
-                <Viewport3D />
-              </Suspense>
-            </ErrorBoundary>
+      <Sidebar collapsed={sidebarCollapsed} onToggle={() => updatePrefs({ sidebarCollapsed: !sidebarCollapsed })} />
+      {ready ? (
+        <div className={`main ${shell}`}>
+          {chatVisible && (
+            <section className="chat-pane">
+              <AIChat docked onOpenSettings={() => setDialog('settings')} />
+              <div className="pane-actions">
+                {canvasVisible ? (
+                  <button className="round-btn" onClick={() => useEditor.getState().toggle('chatOpen')} title="Chat einklappen (Strg+J)">
+                    <SIcon name="collapseLeft" />
+                  </button>
+                ) : (
+                  <>
+                    <ThemeToggle />
+                    <button className="round-btn" onClick={() => setDialog('settings')} title="Einstellungen & KI-Modelle"><Icon name="settings" /></button>
+                    <button className="pill-btn" onClick={() => updatePrefs({ canvasOpen: true })} title="Leinwand einblenden">
+                      <SIcon name="canvas" size={15} /> Leinwand
+                    </button>
+                  </>
+                )}
+              </div>
+            </section>
           )}
-        </main>
-        <RightPanel />
-      </div>
-      {!docked && <AIChat onOpenSettings={() => setDialog('settings')} />}
+          {canvasVisible && (
+            <section className="canvas-pane">
+              <TopBar
+                onExport={() => setDialog('export')}
+                onSettings={() => setDialog('settings')}
+                chatVisible={chatVisible}
+                onShowChat={() => useEditor.getState().toggle('chatOpen')}
+                onCollapseCanvas={() => updatePrefs({ canvasOpen: false })}
+                leftOpen={leftOpen}
+                rightOpen={rightOpen}
+              />
+              <div className="canvas-body">
+                {leftOpen && <LeftPanel />}
+                <main className="stage">
+                  {mode === '2d' ? (
+                    <>
+                      <Canvas2D />
+                      <Toolbar />
+                    </>
+                  ) : (
+                    <ErrorBoundary title="3D-Ansicht konnte nicht starten" onBack={() => useEditor.getState().setMode('2d')}>
+                      <Suspense fallback={<div className="loading-3d">3D-Engine wird geladen…</div>}>
+                        <Viewport3D />
+                      </Suspense>
+                    </ErrorBoundary>
+                  )}
+                </main>
+                {rightOpen && <RightPanel />}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : (
+        <div className="main loading" />
+      )}
       {dialog === 'export' && <ExportDialog onClose={() => setDialog(null)} />}
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
-      {restore && (
-        <div className="restore-banner glass">
-          <span>Es gibt eine automatisch gesicherte Version deiner letzten Sitzung.</span>
-          <button
-            className="primary"
-            onClick={() => {
-              useEditor.getState().loadDocument(parseDocument(restore), null);
-              useEditor.getState().setSaveStatus('unsaved');
-              setRestore(null);
-              setTimeout(() => zoomToFit(), 50);
-            }}
-          >
-            Wiederherstellen
-          </button>
-          <button onClick={() => setRestore(null)}>Verwerfen</button>
-        </div>
-      )}
       {toast && (
         <div key={toast.id} className={`toast ${toast.kind} ${toastVisible ? 'show' : ''}`} role="status">
           {toast.text}

@@ -331,7 +331,7 @@ const clean = (e: any) => String(e?.message ?? e).replace(/^Error invoking remot
 /** The assistant's standing instructions and the app's look (also changeable by chat). */
 function AssistantSection() {
   const [memory, setMemory] = useState(() => loadPrefs().memory ?? '');
-  const [accent, setAccent] = useState(() => loadPrefs().accent ?? '#5560ff');
+  const [accent, setAccent] = useState(() => loadPrefs().accent ?? '#0071e3');
   const [glass, setGlass] = useState(() => loadPrefs().glass ?? 0.5);
   const [saved, setSaved] = useState(false);
   return (
@@ -341,6 +341,14 @@ function AssistantSection() {
         <label>
           Anweisungen, die der Assistent immer beachtet
           <textarea className="settings-textarea" placeholder="z. B. Ich mag minimalistische Layouts mit viel Weißraum. Antworte locker." value={memory} onChange={(e) => setMemory(e.target.value)} />
+        </label>
+        <label>
+          Erscheinungsbild
+          <select className="select" defaultValue={loadPrefs().theme ?? 'system'} onChange={(e) => updatePrefs({ theme: e.target.value })}>
+            <option value="system">Wie System</option>
+            <option value="light">Hell</option>
+            <option value="dark">Dunkel</option>
+          </select>
         </label>
         <label>
           Akzentfarbe

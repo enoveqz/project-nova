@@ -48,7 +48,7 @@ function base(type: NodeType, p: Partial<BaseNode>): BaseNode {
     opacity: p.opacity ?? 1,
     visible: p.visible ?? true,
     locked: p.locked ?? false,
-    fill: p.fill ?? { type: 'solid', color: '#3d45e6' },
+    fill: p.fill ?? { type: 'solid', color: '#0071e3' },
     stroke: p.stroke ?? { type: 'none' },
     strokeWidth: p.strokeWidth ?? 1,
     shadow: p.shadow ?? null,
@@ -159,7 +159,7 @@ export function defaultLights(): Light3D[] {
   return [
     { id: uid('l'), name: 'Umgebungslicht', kind: 'ambient', color: '#ffffff', intensity: 0.45, position: [0, 0, 0], castShadow: false },
     { id: uid('l'), name: 'Hauptlicht', kind: 'directional', color: '#ffffff', intensity: 1.6, position: [5, 8, 4], castShadow: true },
-    { id: uid('l'), name: 'Akzentlicht', kind: 'point', color: '#8a90ff', intensity: 6, position: [-4, 3, -3], castShadow: false },
+    { id: uid('l'), name: 'Akzentlicht', kind: 'point', color: '#9cc8ff', intensity: 6, position: [-4, 3, -3], castShadow: false },
   ];
 }
 

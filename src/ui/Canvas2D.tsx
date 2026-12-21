@@ -39,6 +39,8 @@ type Gesture =
   | { kind: 'penHandle'; id: string };
 
 const DRAW_TOOLS: Tool[] = ['rect', 'ellipse', 'polygon', 'star', 'line', 'frame'];
+/** Pages with the default background follow the app theme on screen (exports keep the stored colour). */
+const DEFAULT_PAGE_BG = '#111215';
 
 /** Resolves which node a click on a leaf should select (Figma-like group semantics). */
 function selectable(page: Page, leafId: string, deep: boolean): string | null {
@@ -265,7 +267,7 @@ export function Canvas2D() {
           s.preview((d) => {
             const p = activePage(d).nodes[penId] as PathNode;
             p.closed = true;
-            if (p.fill.type === 'none') p.fill = { type: 'solid', color: '#3d45e6' };
+            if (p.fill.type === 'none') p.fill = { type: 'solid', color: '#0071e3' };
             fitPath(activePage(d), penId);
           });
           finishPen();
@@ -621,7 +623,7 @@ export function Canvas2D() {
     let step = 8 * z;
     while (step < 12) step *= 4;
     const big = step * 8;
-    gridStyle.backgroundImage = `radial-gradient(circle, rgba(255,255,255,0.10) 1px, transparent 1.2px), radial-gradient(circle, rgba(255,255,255,0.05) 1px, transparent 1.2px)`;
+    gridStyle.backgroundImage = `radial-gradient(circle, var(--grid-dot-strong) 1px, transparent 1.2px), radial-gradient(circle, var(--grid-dot) 1px, transparent 1.2px)`;
     gridStyle.backgroundSize = `${big}px ${big}px, ${step}px ${step}px`;
     gridStyle.backgroundPosition = `${viewport.x}px ${viewport.y}px, ${viewport.x}px ${viewport.y}px`;
   }
@@ -644,7 +646,7 @@ export function Canvas2D() {
     <div
       ref={rootRef}
       className="canvas-root"
-      style={{ ...gridStyle, background: page.background, cursor }}
+      style={{ ...gridStyle, background: page.background === DEFAULT_PAGE_BG ? 'var(--canvas)' : page.background, cursor }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -842,7 +844,7 @@ function Rulers({ viewport, size, selBounds }: { viewport: { x: number; y: numbe
       const z = viewport.zoom;
       const off = horizontal ? viewport.x : viewport.y;
       if (selBounds) {
-        ctx.fillStyle = 'rgba(124,92,255,0.25)';
+        ctx.fillStyle = 'rgba(0,113,227,0.22)';
         const a = (horizontal ? selBounds.x : selBounds.y) * z + off;
         const b = (horizontal ? selBounds.width : selBounds.height) * z;
         ctx.fillRect(a, 0, b, 20);
@@ -850,8 +852,8 @@ function Rulers({ viewport, size, selBounds }: { viewport: { x: number; y: numbe
       const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
       const step = steps.find((s) => s * z >= 60) ?? 10000;
       const start = Math.floor(-off / z / step) * step;
-      ctx.fillStyle = 'rgba(230,230,240,0.45)';
-      ctx.strokeStyle = 'rgba(230,230,240,0.18)';
+      ctx.fillStyle = 'rgba(128,130,138,0.85)';
+      ctx.strokeStyle = 'rgba(128,130,138,0.35)';
       ctx.font = '9px Inter, system-ui, sans-serif';
       for (let v = start; v * z + off < len; v += step / 5) {
         const p = Math.round(v * z + off) + 0.5;
