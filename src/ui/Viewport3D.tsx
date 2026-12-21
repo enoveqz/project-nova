@@ -1,25 +1,85 @@
-import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { ContactShadows, GizmoHelper, GizmoViewport, Grid, OrbitControls, TransformControls, useGLTF } from '@react-three/drei';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { CAMERA_ID, applyAnimatedEdit, evaluateScene, getBaseValue } from '../core/animation';
 import { createPrimitive, uid } from '../core/factory';
 import { add3D } from '../core/ops';
-import type { Asset, Light3D, Object3D, Primitive3D } from '../core/types';
+import type { AnimProperty, Asset, KeyValue, Light3D, Object3D, Primitive3D, Scene3D } from '../core/types';
+import { base64ToBytes, bytesToBase64, createZip } from '../core/zip';
 import { pickFile, readAsDataUrl, saveFile } from '../platform';
+import { cameraProbe, useAnim } from '../store/anim';
 import { useEditor } from '../store/editor';
+import { Timeline3D } from './Timeline3D';
 import { deleteSelection, duplicateSelection, placeRenderIn2D } from './actions';
 import { Icon } from './icons';
 
 type TMode = 'translate' | 'rotate' | 'scale';
 
 // Shared handle to the live scene for exporters.
-const sceneRef: { scene: THREE.Scene | null; gl: THREE.WebGLRenderer | null; camera: THREE.Camera | null; objects: Map<string, THREE.Object3D> } = {
+const sceneRef: {
+  scene: THREE.Scene | null;
+  gl: THREE.WebGLRenderer | null;
+  camera: THREE.Camera | null;
+  objects: Map<string, THREE.Object3D>;
+  lights: Map<string, THREE.Light>;
+  /** Bumped whenever an object/light registers, so the animation driver re-applies. */
+  version: number;
+  /** Applies the animation state at time t to the live scene (set by the driver). */
+  applyAt: ((t: number) => void) | null;
+  /** Forces the driver to re-apply on the next frame. */
+  invalidate: (() => void) | null;
+} = {
   scene: null,
   gl: null,
   camera: null,
   objects: new Map(),
+  lights: new Map(),
+  version: 0,
+  applyAt: null,
+  invalidate: null,
 };
+
+if (typeof window !== 'undefined') (window as any).__nova3d = sceneRef; // dev/E2E hook
+
+/** Renders every frame of the animation and saves them as a ZIP of PNGs. */
+export async function exportFrameSequence() {
+  const { gl, scene: sc, camera, applyAt } = sceneRef;
+  const st = useEditor.getState();
+  const anim = st.doc.scene3d.animation;
+  if (!gl || !sc || !camera || !applyAt) return;
+  if (!anim || !Object.keys(anim.tracks).length) return st.notify('Keine Animation vorhanden – setze zuerst Keyframes.', 'error');
+  useAnim.getState().pause();
+  const count = Math.max(1, Math.round(anim.duration * anim.fps));
+  if (count > 1800) return st.notify('Zu viele Frames (max. 1800). Verringere Dauer oder FPS.', 'error');
+  const hidden: THREE.Object3D[] = [];
+  sc.traverse((o) => {
+    // Editor helpers incl. the transform gizmo (added to the scene by three.js itself).
+    if ((o.userData.helper || (o as any).isTransformControls || (o as any).isTransformControlsRoot) && o.visible) {
+      o.visible = false;
+      hidden.push(o);
+    }
+  });
+  const files: { name: string; data: Uint8Array }[] = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      applyAt(i / anim.fps);
+      gl.render(sc, camera);
+      files.push({ name: `frame_${String(i).padStart(4, '0')}.png`, data: base64ToBytes(gl.domElement.toDataURL('image/png').split(',')[1]) });
+      if (i % 10 === 9) {
+        st.notify(`Rendere Frames … ${i + 1}/${count}`);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+  } finally {
+    hidden.forEach((o) => (o.visible = true));
+    sceneRef.invalidate?.();
+  }
+  const zip = createZip(files);
+  const saved = await saveFile(bytesToBase64(zip), 'NOVA-Animation.zip', 'base64', 'application/zip');
+  if (saved !== null) useEditor.getState().notify(`${count} Frames als PNG-Sequenz (ZIP) exportiert.`);
+}
 
 export function Viewport3D() {
   const scene = useEditor((s) => s.doc.scene3d);
@@ -57,7 +117,7 @@ export function Viewport3D() {
       // Hide editor helpers (grid, gizmos) for the final render.
       const hidden: THREE.Object3D[] = [];
       sc.traverse((o) => {
-        if (o.userData.helper && o.visible) {
+        if ((o.userData.helper || (o as any).isTransformControls || (o as any).isTransformControlsRoot) && o.visible) {
           o.visible = false;
           hidden.push(o);
         }
@@ -115,7 +175,8 @@ export function Viewport3D() {
   ];
 
   return (
-    <div className="viewport3d" data-testid="viewport3d">
+    <div className="viewport3d anim-layout" data-testid="viewport3d">
+      <div className="viewport3d-stage">
       <div className="toolbar glass toolbar-3d">
         {prims.map((x) => (
           <button key={x.p} className="tool-btn text" onClick={() => addPrimitive(x.p)} title={`${x.label} hinzufügen`}>
@@ -150,6 +211,8 @@ export function Viewport3D() {
           <p>Füge oben einen Grundkörper hinzu, importiere ein GLB-Modell<br />oder wähle in 2D eine Form und nutze „In 3D umwandeln“ (Strg+E).</p>
         </div>
       )}
+      </div>
+      <Timeline3D onExport={exportFrameSequence} />
     </div>
   );
 }
@@ -238,22 +301,27 @@ function SceneContents({ tmode }: { tmode: TMode }) {
           userData={{ helper: true }}
           onMouseDown={() => {
             if (orbit.current) orbit.current.enabled = false;
+            useAnim.getState().setDragging(true);
           }}
           onMouseUp={() => {
             if (orbit.current) orbit.current.enabled = true;
             const o = target;
             const id = selected!;
-            useEditor.getState().apply('3D transformieren', (d) => {
-              const x = d.scene3d.objects[id];
-              if (!x) return;
-              x.position = [o.position.x, o.position.y, o.position.z];
-              x.rotation = [o.rotation.x, o.rotation.y, o.rotation.z];
-              x.scale = [o.scale.x, o.scale.y, o.scale.z];
-            });
+            const { time, autoKey } = useAnim.getState();
+            // Animated properties (or all, with Auto-Key) get a keyframe at the playhead.
+            useEditor.getState().apply('3D transformieren', (d) =>
+              applyAnimatedEdit<Object3D>(d.scene3d, [id], time, autoKey, (x) => {
+                x.position = [o.position.x, o.position.y, o.position.z];
+                x.rotation = [o.rotation.x, o.rotation.y, o.rotation.z];
+                x.scale = [o.scale.x, o.scale.y, o.scale.z];
+              }, (sc, i) => sc.objects[i]),
+            );
+            useAnim.getState().setDragging(false);
           }}
         />
       )}
       <OrbitControls ref={orbit} makeDefault target={scene.camera.target} enableDamping dampingFactor={0.12} />
+      <AnimationDriver orbit={orbit} />
       <GizmoHelper alignment="bottom-right" margin={[72, 72]}>
         <GizmoViewport axisColors={['#ff5102', '#00b982', '#0071e3']} labelColor="#0f1013" />
       </GizmoHelper>
@@ -262,10 +330,19 @@ function SceneContents({ tmode }: { tmode: TMode }) {
 }
 
 function LightView({ light }: { light: Light3D }) {
-  if (light.kind === 'ambient') return <ambientLight color={light.color} intensity={light.intensity} />;
+  const ref = useRef<THREE.Light>(null);
+  useEffect(() => {
+    if (ref.current) sceneRef.lights.set(light.id, ref.current);
+    sceneRef.version++;
+    return () => {
+      sceneRef.lights.delete(light.id);
+    };
+  });
+  if (light.kind === 'ambient') return <ambientLight ref={ref as any} color={light.color} intensity={light.intensity} />;
   if (light.kind === 'directional')
     return (
       <directionalLight
+        ref={ref as any}
         color={light.color}
         intensity={light.intensity}
         position={light.position}
@@ -278,7 +355,7 @@ function LightView({ light }: { light: Light3D }) {
         shadow-bias={-0.0004}
       />
     );
-  return <pointLight color={light.color} intensity={light.intensity} position={light.position} distance={30} decay={2} />;
+  return <pointLight ref={ref as any} color={light.color} intensity={light.intensity} position={light.position} distance={30} decay={2} />;
 }
 
 function useTexture(asset?: Asset) {
@@ -295,6 +372,7 @@ function ObjectView({ obj, selected, asset }: { obj: Object3D; selected: boolean
   const ref = useRef<THREE.Object3D>(null);
   useEffect(() => {
     if (ref.current) sceneRef.objects.set(obj.id, ref.current);
+    sceneRef.version++;
     return () => {
       sceneRef.objects.delete(obj.id);
     };
@@ -312,7 +390,7 @@ function ObjectView({ obj, selected, asset }: { obj: Object3D; selected: boolean
       metalness={m.metalness}
       roughness={m.roughness}
       emissive={m.emissive}
-      emissiveIntensity={m.emissive === '#000000' ? 0 : 1}
+      emissiveIntensity={m.emissiveIntensity ?? (m.emissive === '#000000' ? 0 : 1)}
       transparent={m.opacity < 1}
       opacity={m.opacity}
       wireframe={m.wireframe}
@@ -424,4 +502,125 @@ function SelectionBox() {
     };
   });
   return <group ref={group} />;
+}
+
+// ---------- Animation playback ----------
+
+/** Writes one animated property value onto the live three.js scene. */
+function applyProp(id: string, prop: AnimProperty, v: KeyValue, camera: THREE.Camera, controls: any) {
+  if (id === CAMERA_ID) {
+    if (prop === 'position' && Array.isArray(v)) camera.position.set(v[0], v[1], v[2]);
+    else if (prop === 'target' && Array.isArray(v) && controls) controls.target.set(v[0], v[1], v[2]);
+    else if (prop === 'fov' && typeof v === 'number' && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+      (camera as THREE.PerspectiveCamera).fov = v;
+      (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
+    }
+    if (controls) controls.update();
+    else if (prop !== 'fov') camera.lookAt(0, 0, 0);
+    return;
+  }
+  const light = sceneRef.lights.get(id);
+  if (light) {
+    if (prop === 'intensity' && typeof v === 'number') light.intensity = v;
+    else if (prop === 'color' && typeof v === 'string') light.color.set(v);
+    else if (prop === 'position' && Array.isArray(v)) light.position.set(v[0], v[1], v[2]);
+    return;
+  }
+  const o = sceneRef.objects.get(id);
+  if (!o) return;
+  switch (prop) {
+    case 'position':
+    case 'rotation':
+    case 'scale':
+      if (Array.isArray(v)) o[prop].set(v[0], v[1], v[2]);
+      return;
+    case 'visible':
+      o.visible = v === true;
+      return;
+  }
+  const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+  if (!mat || Array.isArray(mat) || !(mat as any).isMeshStandardMaterial) return;
+  if (prop === 'color' && typeof v === 'string') mat.color.set(v);
+  else if (prop === 'emissive' && typeof v === 'string') mat.emissive.set(v);
+  else if (typeof v === 'number') {
+    if (prop === 'opacity') {
+      mat.opacity = v;
+      const transparent = v < 1;
+      if (mat.transparent !== transparent) {
+        mat.transparent = transparent;
+        mat.needsUpdate = true;
+      }
+    } else if (prop === 'metalness') mat.metalness = v;
+    else if (prop === 'roughness') mat.roughness = v;
+    else if (prop === 'emissiveIntensity') mat.emissiveIntensity = v;
+  }
+}
+
+/**
+ * Applies the animation to the live scene by mutating three.js objects
+ * directly (no React re-render, no undo history). Re-applies only when the
+ * playhead, the document or the set of mounted objects changes, so orbiting
+ * the camera while paused isn't fought.
+ */
+function AnimationDriver({ orbit }: { orbit: React.RefObject<any> }) {
+  const { camera } = useThree();
+  const st = useRef({ t: NaN, scene: null as Scene3D | null, version: -1, touched: new Map<string, Set<AnimProperty>>() });
+  useEffect(() => {
+    const applyAt = (t: number) => {
+      const scene = useEditor.getState().doc.scene3d;
+      const ov = evaluateScene(scene, t);
+      const next = new Map<string, Set<AnimProperty>>();
+      for (const id of Object.keys(ov)) {
+        const props = ov[id]!;
+        const set = new Set<AnimProperty>();
+        for (const p of Object.keys(props) as AnimProperty[]) {
+          applyProp(id, p, props[p]!, camera, orbit.current);
+          set.add(p);
+        }
+        next.set(id, set);
+      }
+      // Properties that lost their track fall back to the static value (camera stays where it is).
+      for (const [id, props] of st.current.touched) {
+        if (id === CAMERA_ID) continue;
+        for (const p of props) {
+          if (next.get(id)?.has(p)) continue;
+          const base = getBaseValue(scene, id, p);
+          if (base !== undefined) applyProp(id, p, base, camera, orbit.current);
+        }
+      }
+      st.current.touched = next;
+    };
+    sceneRef.applyAt = applyAt;
+    sceneRef.invalidate = () => {
+      st.current.t = NaN;
+    };
+    cameraProbe.get = () => {
+      const tg = orbit.current?.target as THREE.Vector3 | undefined;
+      return {
+        position: [camera.position.x, camera.position.y, camera.position.z],
+        target: tg ? [tg.x, tg.y, tg.z] : [0, 0, 0],
+        fov: (camera as THREE.PerspectiveCamera).fov ?? 45,
+      };
+    };
+    return () => {
+      sceneRef.applyAt = null;
+      sceneRef.invalidate = null;
+      cameraProbe.get = null;
+    };
+  }, [camera, orbit]);
+  useFrame(() => {
+    const { time, dragging } = useAnim.getState();
+    const s = st.current;
+    if (dragging) {
+      s.t = NaN; // re-apply after the drag
+      return;
+    }
+    const scene = useEditor.getState().doc.scene3d;
+    if (time === s.t && scene === s.scene && sceneRef.version === s.version) return;
+    s.t = time;
+    s.scene = scene;
+    s.version = sceneRef.version;
+    sceneRef.applyAt?.(time);
+  });
+  return null;
 }

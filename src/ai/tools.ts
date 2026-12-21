@@ -27,7 +27,8 @@ import { importSvg } from '../core/svgImport';
 import { setAutoLayout } from '../core/autolayout';
 import { createComponent, createInstance, detachInstance, detachInstancesOfDeleted, findMain, resetOverrides, setInstanceOverride } from '../core/components';
 import { applyStyle, createColorStyle, createTextStyle, getStyle, styleFromNode, updateStyle } from '../core/styles';
-import type { NovaDocument, Paint, SceneNode } from '../core/types';
+import type { AnimProperty, NovaDocument, Paint, SceneNode } from '../core/types';
+import { CAMERA_ID, animatableProps, clearAnimation, describeAnimation, ensureAnimation, normalizeValue, setKeyframe, targetKind } from '../core/animation';
 
 const color = z.string().regex(/^(#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\([^)]*\)|hsla?\([^)]*\)|[a-zA-Z]+)$/, 'Ungültige Farbe');
 const num = z.number().finite();
@@ -62,6 +63,10 @@ const common = {
 };
 
 const size = { width: num.positive(), height: num.positive() };
+
+const animProp = z.enum(['position', 'rotation', 'scale', 'color', 'opacity', 'metalness', 'roughness', 'emissive', 'emissiveIntensity', 'visible', 'intensity', 'target', 'fov']);
+const easing = z.enum(['linear', 'easeIn', 'easeOut', 'easeInOut', 'step']);
+const keyValue = z.union([num, z.tuple([num, num, num]), z.boolean(), z.string()]);
 
 export const toolSchemas = {
   create_frame: z.object({ ...common, ...size, radius: num.min(0).optional(), clip: z.boolean().optional() }),
@@ -196,6 +201,12 @@ export const toolSchemas = {
       }),
     ),
   }),
+  // ---------- 3D animation ----------
+  add_keyframe: z.object({ id, property: animProp, t: num.min(0).max(600), value: keyValue, easing: easing.optional() }),
+  animate: z.object({ id, property: animProp, keyframes: z.array(z.object({ t: num.min(0).max(600), value: keyValue, easing: easing.optional() })).min(1).max(200) }),
+  set_animation: z.object({ duration: num.positive().max(600).optional(), fps: z.number().int().min(1).max(120).optional(), loop: z.boolean().optional() }),
+  clear_animation: z.object({ id: id.optional(), property: animProp.optional() }),
+  play_animation: z.object({}),
 } as const;
 
 export type ToolName = keyof typeof toolSchemas;
@@ -238,7 +249,15 @@ export const toolDescriptions: Record<ToolName, string> = {
   apply_style: 'Verknüpft Objekte mit einem Farb- oder Textstil.',
   update_style: 'Ändert einen Stil; alle verknüpften Objekte werden aktualisiert.',
   set_layout_grid: 'Setzt Layout-Raster eines Frames (Spalten/Zeilen/Gitter). Leere Liste entfernt sie.',
+  add_keyframe: '3D-Keyframe setzen. id = 3D-Objekt, Licht-id oder "camera". t in s; rotation in Grad; Farbe als #hex. Easing gilt bis zum nächsten Key.',
+  animate: 'Mehrere Keyframes einer Eigenschaft auf einmal (z. B. Position 0s→2s). Camera: position/target/fov; Licht: intensity/color/position.',
+  set_animation: 'Setzt Dauer (s), FPS und Schleife der 3D-Animation.',
+  clear_animation: 'Löscht Keyframes: alle, eines Objekts (id) oder einer Eigenschaft (id+property).',
+  play_animation: 'Spielt die 3D-Animation ab.',
 };
+
+/** Side effects outside the document (registered by the UI). */
+export const toolHooks: { playAnimation?: () => void } = {};
 
 export interface Action {
   tool: string;
@@ -632,6 +651,29 @@ export function executeActions(doc: NovaDocument, actions: Action[], meta: Recor
           n.layoutGrids = a.grids.map((g: any) => ({ ...g, color: g.color ?? (g.type === 'grid' ? 'rgba(255,60,90,0.12)' : 'rgba(255,60,90,0.10)') }));
           break;
         }
+        case 'add_keyframe':
+        case 'animate': {
+          const tid = animTarget(doc, a.id, a.property);
+          const keys = name === 'add_keyframe' ? [{ t: a.t, value: a.value, easing: a.easing }] : a.keyframes;
+          for (const kf of keys) setKeyframe(doc.scene3d, tid, a.property, kf.t, animValue(a.property, kf.value), kf.easing);
+          message = `${keys.length} Keyframe(s) für ${a.property}`;
+          break;
+        }
+        case 'set_animation': {
+          const anim = ensureAnimation(doc.scene3d);
+          if (a.duration !== undefined) anim.duration = a.duration;
+          if (a.fps !== undefined) anim.fps = a.fps;
+          if (a.loop !== undefined) anim.loop = a.loop;
+          break;
+        }
+        case 'clear_animation':
+          clearAnimation(doc.scene3d, a.id ? (a.id === 'camera' ? CAMERA_ID : a.id) : undefined, a.property);
+          break;
+        case 'play_animation': {
+          const play = toolHooks.playAnimation;
+          if (play) setTimeout(play, 0);
+          break;
+        }
       }
       if (createdId && raw.ref) refs.set(raw.ref, createdId);
       out.results.push({ tool: name, ok: true, id: createdId, ref: raw.ref, message });
@@ -640,6 +682,21 @@ export function executeActions(doc: NovaDocument, actions: Action[], meta: Recor
     }
   }
   return out;
+}
+
+function animTarget(doc: NovaDocument, rawId: string, prop: AnimProperty): string {
+  const tid = rawId === 'camera' ? CAMERA_ID : rawId;
+  if (!targetKind(doc.scene3d, tid)) throw new Error(`3D-Objekt/Licht "${rawId}" existiert nicht`);
+  if (!animatableProps(doc.scene3d, tid).includes(prop)) throw new Error(`"${prop}" ist für "${rawId}" nicht animierbar (${animatableProps(doc.scene3d, tid).join(', ')})`);
+  return tid;
+}
+
+function animValue(prop: AnimProperty, raw: unknown) {
+  // Rotation comes in degrees from the model.
+  const v = prop === 'rotation' && Array.isArray(raw) ? raw.map((x) => (typeof x === 'number' ? x * DEG : x)) : raw;
+  const n = normalizeValue(prop, v);
+  if (n === null) throw new Error(`Ungültiger Wert für ${prop}: ${JSON.stringify(raw)}`);
+  return n;
 }
 
 // ---------- Context for the model ----------
@@ -684,6 +741,9 @@ export function describeContext(doc: NovaDocument, selection: string[], visible?
     lines.push('3D-Objekte (id | art | name | position | farbe):');
     for (const o of objs) lines.push(`${o.id} | ${o.kind === 'primitive' ? o.primitive : o.kind} | ${o.name} | ${o.position.map(r).join(',')} | ${o.material.color}`);
   }
+  if (objs.length) lines.push(`Lichter: ${doc.scene3d.lights.map((l) => `${l.id}(${l.kind})`).join(', ')}; Kamera-id: camera`);
+  const anim = describeAnimation(doc.scene3d);
+  if (anim) lines.push(anim);
   return lines.join('\n');
 }
 
