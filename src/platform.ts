@@ -4,6 +4,8 @@ import { streamChat, listModels, pullOllamaModel, PROVIDER_DEFAULTS, type ChatMe
 export interface AISettings {
   active: ProviderKind;
   providers: Record<ProviderKind, { baseUrl: string; model: string; apiKey?: string; hasKey?: boolean }>;
+  /** Desktop only. The token is write-only: the renderer only learns whether one is stored. */
+  github?: { repo: string; branch: string; folder: string; token?: string; hasToken?: boolean };
 }
 
 export interface HardwareInfo {
@@ -14,6 +16,7 @@ export interface HardwareInfo {
   totalMemGb: number;
   freeMemGb: number;
   gpu?: string;
+  vramGb?: number;
 }
 
 export interface NovaBridge {
@@ -29,6 +32,8 @@ export interface NovaBridge {
   getSettings: () => Promise<AISettings>;
   setSettings: (s: AISettings) => Promise<AISettings>;
   hardware: () => Promise<HardwareInfo>;
+  githubTest: () => Promise<{ login: string; repo?: string }>;
+  githubPush: (name: string, files: { ext: string; data: string; encoding: 'utf8' | 'base64' }[]) => Promise<string[]>;
   aiStream: (reqId: string, system: string, messages: ChatMessage[]) => Promise<string>;
   aiAbort: (reqId: string) => void;
   onAiChunk: (cb: (reqId: string, text: string) => void) => () => void;

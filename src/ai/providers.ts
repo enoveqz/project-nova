@@ -29,7 +29,7 @@ export interface ModelInfo {
 }
 
 export const PROVIDER_DEFAULTS: Record<ProviderKind, { baseUrl: string; model: string; label: string; local: boolean }> = {
-  ollama: { baseUrl: 'http://127.0.0.1:11434', model: 'qwen2.5:7b', label: 'Ollama (lokal)', local: true },
+  ollama: { baseUrl: 'http://127.0.0.1:11434', model: 'qwen3.5:9b', label: 'Ollama (lokal)', local: true },
   openai: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'local-model', label: 'OpenAI-kompatibel (llama.cpp, LM Studio, …)', local: true },
   anthropic: { baseUrl: 'https://api.anthropic.com', model: 'claude-opus-5-5', label: 'Anthropic Claude (Cloud)', local: false },
 };
@@ -78,7 +78,7 @@ export async function* streamChat(cfg: ProviderConfig, system: string, messages:
       res = await fetch(`${trimSlash(cfg.baseUrl)}/api/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: cfg.model, stream: true, messages: [{ role: 'system', content: system }, ...messages], options: { temperature: 0.4, num_ctx: 16384 } }),
+        body: JSON.stringify({ model: cfg.model, stream: true, messages: [{ role: 'system', content: system }, ...messages], ...(THINKING_MODELS.test(cfg.model) ? { think: false } : {}), options: { temperature: 0.4, num_ctx: 16384 } }),
         signal,
       });
     } catch (e: any) {
@@ -189,11 +189,31 @@ export async function* pullOllamaModel(baseUrl: string, model: string, signal?: 
   }
 }
 
-/** Curated local models with honest hardware guidance (shown before download). */
-export const RECOMMENDED_LOCAL_MODELS = [
-  { id: 'qwen2.5:3b', label: 'Qwen 2.5 3B', download: '1.9 GB', minRamGb: 8, note: 'Schnell, auch ohne GPU nutzbar. Einfache Layouts.' },
-  { id: 'llama3.2:3b', label: 'Llama 3.2 3B', download: '2.0 GB', minRamGb: 8, note: 'Leicht, gut für kurze Änderungen.' },
-  { id: 'qwen2.5:7b', label: 'Qwen 2.5 7B', download: '4.7 GB', minRamGb: 16, note: 'Empfohlen: zuverlässiges JSON, gute Layouts. GPU mit 6 GB+ VRAM ideal.' },
-  { id: 'qwen2.5-coder:14b', label: 'Qwen 2.5 Coder 14B', download: '9.0 GB', minRamGb: 24, note: 'Bessere Planung komplexer Seiten. GPU mit 12 GB+ VRAM empfohlen.' },
-  { id: 'gemma3:12b', label: 'Gemma 3 12B', download: '8.1 GB', minRamGb: 24, note: 'Starke Gestaltungsideen. GPU mit 10 GB+ VRAM empfohlen.' },
+/** Models with a thinking mode. NOVA turns thinking off for them: design actions need fast, direct JSON. */
+const THINKING_MODELS = /^(qwen3|deepseek-r1|gpt-oss|magistral)/i;
+
+export interface LocalModel {
+  id: string;
+  label: string;
+  download: string;
+  minRamGb: number;
+  /** VRAM for the whole model on the GPU. Below that Ollama splits it between GPU and CPU (slower). */
+  minVramGb: number;
+  note: string;
+}
+
+/** Curated local models with honest hardware guidance (shown before download). All of them can do tool/JSON work. */
+export const RECOMMENDED_LOCAL_MODELS: LocalModel[] = [
+  { id: 'qwen3.5:4b', label: 'Qwen 3.5 4B', download: '3.4 GB', minRamGb: 8, minVramGb: 4, note: 'Schnell, auch auf schwächeren GPUs. Gut für kleine Änderungen.' },
+  { id: 'qwen3.5:9b', label: 'Qwen 3.5 9B', download: '6.6 GB', minRamGb: 16, minVramGb: 8, note: 'Bester Allrounder für 8 GB VRAM: Chat, Layouts, zuverlässiges JSON, versteht Bilder.' },
+  { id: 'qwen3:8b', label: 'Qwen 3 8B', download: '5.2 GB', minRamGb: 16, minVramGb: 7, note: 'Bewährte Alternative mit gutem Tool-Einsatz.' },
+  { id: 'qwen2.5:7b', label: 'Qwen 2.5 7B', download: '4.7 GB', minRamGb: 16, minVramGb: 6, note: 'Älter, aber stabil und sparsam.' },
+  { id: 'qwen3.5:27b', label: 'Qwen 3.5 27B', download: '17 GB', minRamGb: 32, minVramGb: 20, note: 'Deutlich klüger, braucht aber eine große GPU. Mit 8 GB VRAM sehr langsam.' },
 ];
+
+/** Picks the strongest model that fully fits the GPU (or RAM when no GPU memory is known). */
+export function recommendLocalModel(hw: { totalMemGb?: number; vramGb?: number } | null): LocalModel {
+  const fits = RECOMMENDED_LOCAL_MODELS.filter((m) => (hw?.totalMemGb ?? 0) >= m.minRamGb && (hw?.vramGb === undefined ? m.minVramGb <= 4 : hw.vramGb >= m.minVramGb));
+  const order = ['qwen3.5:27b', 'qwen3.5:9b', 'qwen3:8b', 'qwen2.5:7b', 'qwen3.5:4b'];
+  return order.map((id) => fits.find((m) => m.id === id)).find(Boolean) ?? RECOMMENDED_LOCAL_MODELS[0];
+}

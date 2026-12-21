@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { PROVIDER_DEFAULTS, RECOMMENDED_LOCAL_MODELS, type ModelInfo, type ProviderKind } from '../ai/providers';
-import { aiListModels, aiPull, getSettings, hardwareInfo, isElectron, saveSettings, type AISettings, type HardwareInfo } from '../platform';
+import { PROVIDER_DEFAULTS, RECOMMENDED_LOCAL_MODELS, recommendLocalModel, type ModelInfo, type ProviderKind } from '../ai/providers';
+import { aiListModels, aiPull, bridge, getSettings, hardwareInfo, isElectron, saveSettings, type AISettings, type HardwareInfo } from '../platform';
 import { useEditor } from '../store/editor';
 import { exportAs, type ExportFormat } from './actions';
 import { Icon } from './icons';
@@ -96,6 +96,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [modelsErr, setModelsErr] = useState<string | null>(null);
   const [pull, setPull] = useState<{ model: string; status: string; progress?: number } | null>(null);
   const [saved, setSaved] = useState(false);
+  const [ghToken, setGhToken] = useState<string | undefined>(undefined);
+  const [ghStatus, setGhStatus] = useState<string | null>(null);
 
   useEffect(() => {
     getSettings().then(setS);
@@ -124,15 +126,31 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const persist = async (next: AISettings, keys = keyInput) => {
     const withKeys: AISettings = { ...next, providers: { ...next.providers } };
     for (const [k, v] of Object.entries(keys)) if (v !== undefined) withKeys.providers[k as ProviderKind] = { ...withKeys.providers[k as ProviderKind], apiKey: v };
+    if (withKeys.github && ghToken !== undefined) withKeys.github = { ...withKeys.github, token: ghToken };
     const r = await saveSettings(withKeys);
     setS(isElectron() ? r : withKeys);
     setKeyInput({});
+    setGhToken(undefined);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
     window.dispatchEvent(new Event('nova:settings-changed'));
   };
 
   const setProv = (patch: Partial<AISettings['providers'][ProviderKind]>) => setS({ ...s, providers: { ...s.providers, [kind]: { ...p, ...patch } } });
+
+  const gh = s.github ?? { repo: '', branch: 'main', folder: 'nova' };
+  const setGh = (patch: Partial<NonNullable<AISettings['github']>>) => setS({ ...s, github: { ...gh, ...patch } });
+  const testGitHub = async () => {
+    setGhStatus('Prüfe…');
+    try {
+      await persist({ ...s, github: gh });
+      const r = await bridge()!.githubTest();
+      setGhStatus(`✓ Angemeldet als ${r.login}${r.repo ? ` · Repository ${r.repo} gefunden` : ''}`);
+    } catch (e: any) {
+      setGhStatus(`✗ ${String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
+    }
+  };
+  const best = recommendLocalModel(hw);
 
   const doPull = async (model: string, sizeLabel: string, minRam: number) => {
     const ram = hw?.totalMemGb ?? 0;
@@ -203,6 +221,37 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <p className="muted small">Prüfe Verbindung…</p>
             )}
           </div>
+
+          {isElectron() && (
+            <>
+              <div className="section-title" style={{ marginTop: 18 }}>GitHub</div>
+              <div className="form-rows">
+                <label>
+                  Repository
+                  <input placeholder="besitzer/name" value={gh.repo} onChange={(e) => setGh({ repo: e.target.value })} />
+                </label>
+                <label>
+                  Branch
+                  <input value={gh.branch} onChange={(e) => setGh({ branch: e.target.value })} />
+                </label>
+                <label>
+                  Ordner im Repository
+                  <input value={gh.folder} onChange={(e) => setGh({ folder: e.target.value })} />
+                </label>
+                <label>
+                  Token {gh.hasToken ? <span className="ok-pill">gespeichert</span> : null}
+                  <input type="password" placeholder={gh.hasToken ? '•••••••• (neu eingeben zum Ersetzen)' : 'github_pat_…'} value={ghToken ?? ''} onChange={(e) => setGhToken(e.target.value)} />
+                </label>
+              </div>
+              <p className="muted small">
+                Erstelle auf <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">github.com</a> einen Fine-grained Token nur für dieses eine Repository mit der Berechtigung „Contents: Read and write“. Er wird verschlüsselt gespeichert. „Auf GitHub sichern“ lädt dann das Projekt und eine SVG-Vorschau hoch.
+              </p>
+              <div className="modal-foot left">
+                <button onClick={testGitHub}>Speichern & testen</button>
+              </div>
+              {ghStatus && <p className={ghStatus.startsWith('✗') ? 'error-text' : 'ok-text'}>{ghStatus}</p>}
+            </>
+          )}
         </div>
 
         <div>
@@ -213,6 +262,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <div className="kv"><span>CPU</span><b>{hw.cpus} Kerne {hw.cpuModel && `· ${hw.cpuModel}`}</b></div>
               <div className="kv"><span>Arbeitsspeicher</span><b>{hw.totalMemGb ? `${hw.totalMemGb} GB` : 'unbekannt'}</b></div>
               <div className="kv"><span>GPU</span><b>{hw.gpu ?? 'unbekannt'}</b></div>
+              {hw.vramGb !== undefined && <div className="kv"><span>Grafikspeicher</span><b>{hw.vramGb} GB VRAM</b></div>}
+              {kind === 'ollama' && <div className="kv"><span>Empfohlen für diesen PC</span><b>{best.label}</b></div>}
               <p className="muted small">Ollama nutzt automatisch die GPU (NVIDIA CUDA, AMD ROCm, Apple Metal) und fällt sonst auf die CPU zurück.</p>
             </div>
           ) : (
@@ -234,8 +285,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   return (
                     <div key={m.id} className={`model-row ${p.model === m.id ? 'active' : ''}`}>
                       <div>
-                        <b>{m.label}</b> <code>{m.id}</code>
-                        <p className="muted small">{m.note} Download ca. {m.download} · ab {m.minRamGb} GB RAM{tooBig ? ' · ⚠ mehr RAM empfohlen' : ''}</p>
+                        <b>{m.label}</b> <code>{m.id}</code> {m.id === best.id && <span className="ok-pill">passt zu deinem PC</span>}
+                        <p className="muted small">{m.note} Download ca. {m.download} · ab {m.minRamGb} GB RAM · {m.minVramGb} GB VRAM{tooBig ? ' · ⚠ mehr RAM empfohlen' : ''}{hw?.vramGb !== undefined && hw.vramGb < m.minVramGb ? ' · ⚠ passt nicht ganz in die GPU, läuft langsamer' : ''}</p>
                       </div>
                       {installed ? (
                         <button disabled={p.model === m.id} onClick={() => persist({ ...s, providers: { ...s.providers, ollama: { ...p, model: m.id } } })}>{p.model === m.id ? 'Aktiv' : 'Verwenden'}</button>

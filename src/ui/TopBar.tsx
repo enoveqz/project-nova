@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useEditor } from '../store/editor';
 import { Icon } from './icons';
 import * as A from './actions';
+import { bridge } from '../platform';
 
 export function TopBar({ onExport, onSettings }: { onExport: () => void; onSettings: () => void }) {
   const name = useEditor((s) => s.doc.name);
@@ -31,6 +32,7 @@ export function TopBar({ onExport, onSettings }: { onExport: () => void; onSetti
           <button className="ghost" onClick={A.newProject} title="Neues Projekt (Strg+N)"><Icon name="file" /></button>
           <button className="ghost" onClick={() => A.openProject()} title="Öffnen (Strg+O)"><Icon name="folder" /></button>
           <button className="ghost" onClick={() => A.saveProject()} title="Speichern (Strg+S)"><Icon name="save" /></button>
+          {bridge() && <button className="ghost" onClick={() => A.pushToGitHub()} title="Auf GitHub sichern"><Icon name="upload" /></button>}
         </div>
         <span className="divider" />
         {editing ? (

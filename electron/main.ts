@@ -10,6 +10,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, s
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, totalmem } from 'node:os';
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { listModels, pullOllamaModel, streamChat, PROVIDER_DEFAULTS, type ProviderKind } from '../src/ai/providers';
 
@@ -26,6 +27,7 @@ let win: BrowserWindow | null = null;
 interface StoredSettings {
   active: ProviderKind;
   providers: Record<ProviderKind, { baseUrl: string; model: string; apiKeyEnc?: string }>;
+  github?: { repo: string; branch: string; folder: string; tokenEnc?: string };
 }
 
 function defaultSettings(): StoredSettings {
@@ -67,7 +69,37 @@ function decrypt(v?: string) {
 function publicSettings(s: StoredSettings) {
   const providers: any = {};
   for (const [k, p] of Object.entries(s.providers)) providers[k] = { baseUrl: p.baseUrl, model: p.model, hasKey: !!p.apiKeyEnc };
-  return { active: s.active, providers };
+  const gh = s.github;
+  return { active: s.active, providers, github: gh ? { repo: gh.repo, branch: gh.branch, folder: gh.folder, hasToken: !!gh.tokenEnc } : undefined };
+}
+
+// ---------- GitHub (runs only here, so the token never reaches the renderer) ----------
+
+async function githubRequest(path: string, init: RequestInit = {}) {
+  const gh = readSettings().github;
+  const token = decrypt(gh?.tokenEnc);
+  if (!token) throw new Error('Kein GitHub-Token gespeichert (Einstellungen → GitHub).');
+  const res = await fetch(`https://api.github.com${path}`, {
+    ...init,
+    headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'NOVA', ...(init.headers ?? {}) },
+  });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`GitHub ${res.status}: ${body?.message ?? res.statusText}`);
+  return body;
+}
+
+const validRepo = (r: string) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r);
+const safeName = (n: string) => n.replace(/[^\p{L}\p{N} ._-]+/gu, '_').trim().slice(0, 120) || 'Projekt';
+
+/** Total VRAM of NVIDIA GPUs via nvidia-smi (fixed command, no user input). */
+function nvidiaVramGb(): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    execFile('nvidia-smi', ['--query-gpu=memory.total', '--format=csv,noheader,nounits'], { timeout: 4000, windowsHide: true }, (err, out) => {
+      if (err) return resolve(undefined);
+      const mb = Math.max(...String(out).split(/\r?\n/).map((l) => parseInt(l, 10)).filter((n) => n > 0));
+      resolve(Number.isFinite(mb) ? Math.round((mb / 1024) * 10) / 10 : undefined);
+    });
+  });
 }
 
 function providerConfig(kind?: ProviderKind) {
@@ -144,6 +176,7 @@ function buildMenu() {
         { label: 'Bild importieren…', accelerator: 'CmdOrCtrl+Shift+K', click: () => sendMenu('importImage') },
         { label: 'SVG importieren…', click: () => sendMenu('importSvg') },
         { label: 'Exportieren…', accelerator: 'CmdOrCtrl+Shift+E', click: () => sendMenu('export') },
+        { label: 'Auf GitHub sichern', accelerator: 'CmdOrCtrl+Shift+G', click: () => sendMenu('github') },
         { type: 'separator' },
         mac ? { role: 'close' } : { role: 'quit', label: 'Beenden' },
       ],
@@ -234,7 +267,13 @@ function registerIpc() {
   ipcMain.handle('settings:get', async () => publicSettings(readSettings()));
   ipcMain.handle('settings:set', async (_e, s: any) => {
     const cur = readSettings();
-    const next: StoredSettings = { active: s.active, providers: { ...cur.providers } };
+    const next: StoredSettings = { active: s.active, providers: { ...cur.providers }, github: cur.github };
+    if (s.github) {
+      const repo = String(s.github.repo ?? '').trim();
+      if (repo && !validRepo(repo)) throw new Error('Repository bitte als besitzer/name angeben.');
+      next.github = { repo, branch: String(s.github.branch || 'main').trim(), folder: String(s.github.folder ?? 'nova').replace(/^\/+|\/+$/g, ''), tokenEnc: cur.github?.tokenEnc };
+      if (typeof s.github.token === 'string') next.github.tokenEnc = s.github.token ? encrypt(s.github.token.trim()) : undefined;
+    }
     for (const k of Object.keys(next.providers) as ProviderKind[]) {
       const inc = s.providers?.[k];
       if (!inc) continue;
@@ -263,7 +302,39 @@ function registerIpc() {
       totalMemGb: Math.round((totalmem() / 1024 ** 3) * 10) / 10,
       freeMemGb: Math.round((freemem() / 1024 ** 3) * 10) / 10,
       gpu,
+      vramGb: await nvidiaVramGb(),
     };
+  });
+
+  ipcMain.handle('github:test', async () => {
+    const gh = readSettings().github;
+    const user = await githubRequest('/user');
+    let repo: string | undefined;
+    if (gh?.repo) repo = (await githubRequest(`/repos/${gh.repo}`)).full_name;
+    return { login: user.login as string, repo };
+  });
+  ipcMain.handle('github:push', async (_e, name: string, files: { ext: string; data: string; encoding: 'utf8' | 'base64' }[]) => {
+    const gh = readSettings().github;
+    if (!gh?.repo || !validRepo(gh.repo)) throw new Error('Kein GitHub-Repository eingestellt (Einstellungen → GitHub).');
+    const base = safeName(String(name));
+    const urls: string[] = [];
+    for (const f of files.slice(0, 4)) {
+      if (!/^[a-z]{2,5}$/.test(f.ext)) continue;
+      const path = [gh.folder, `${base}.${f.ext}`].filter(Boolean).map(encodeURIComponent).join('/');
+      let sha: string | undefined;
+      try {
+        sha = (await githubRequest(`/repos/${gh.repo}/contents/${path}?ref=${encodeURIComponent(gh.branch)}`)).sha;
+      } catch {
+        /* new file */
+      }
+      const content = f.encoding === 'base64' ? f.data : Buffer.from(f.data, 'utf8').toString('base64');
+      const r = await githubRequest(`/repos/${gh.repo}/contents/${path}`, {
+        method: 'PUT',
+        body: JSON.stringify({ message: `NOVA: ${base} aktualisiert`, content, branch: gh.branch, ...(sha ? { sha } : {}) }),
+      });
+      urls.push(r.content?.html_url);
+    }
+    return urls.filter(Boolean);
   });
 
   ipcMain.handle('ai:stream', async (e, reqId: string, system: string, messages: any[]) => {

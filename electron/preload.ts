@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('nova', {
   recent: () => ipcRenderer.invoke('recent:list'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (s: unknown) => ipcRenderer.invoke('settings:set', s),
+  githubTest: () => ipcRenderer.invoke('github:test'),
+  githubPush: (name: string, files: unknown[]) => ipcRenderer.invoke('github:push', name, files),
   hardware: () => ipcRenderer.invoke('system:hardware'),
   aiStream: (reqId: string, system: string, messages: unknown[]) => ipcRenderer.invoke('ai:stream', reqId, system, messages),
   aiAbort: (reqId: string) => ipcRenderer.send('ai:abort', reqId),

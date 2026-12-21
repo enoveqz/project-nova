@@ -82,6 +82,7 @@ export function App() {
         open: () => A.openProject(),
         save: () => A.saveProject(),
         saveAs: () => A.saveProject(true),
+        github: () => A.pushToGitHub(),
         importImage: A.pickAndImportImage,
         importSvg: A.pickAndImportImage,
         export: () => setDialog('export'),

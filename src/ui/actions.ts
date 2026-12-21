@@ -371,3 +371,24 @@ export async function exportAs(format: ExportFormat, scope: 'page' | 'selection'
     s.notify(`Export fehlgeschlagen: ${e.message}`, 'error');
   }
 }
+
+/** Pushes the current project (.nova) plus an SVG preview of the active page to the GitHub repo from the settings. */
+export async function pushToGitHub() {
+  const b = bridge();
+  const s = useEditor.getState();
+  if (!b) return s.notify('GitHub-Sync gibt es nur in der Desktop-App.', 'error');
+  s.notify('Wird zu GitHub hochgeladen…');
+  try {
+    const page = s.doc.pages.find((p) => p.id === s.doc.activePageId) ?? s.doc.pages[0];
+    const files: { ext: string; data: string; encoding: 'utf8' | 'base64' }[] = [{ ext: 'nova', data: serializeDocument(s.doc), encoding: 'utf8' }];
+    try {
+      files.push({ ext: 'svg', data: pageToSvg(s.doc, page, {}).svg, encoding: 'utf8' });
+    } catch {
+      /* preview is optional */
+    }
+    const urls = await b.githubPush(s.doc.name || 'Projekt', files);
+    s.notify(`Auf GitHub gesichert (${urls.length} Datei${urls.length === 1 ? '' : 'en'}).`);
+  } catch (e: any) {
+    s.notify(`GitHub: ${String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'error');
+  }
+}
