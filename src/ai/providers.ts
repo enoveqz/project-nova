@@ -16,6 +16,15 @@ export interface ProviderConfig {
   apiKey?: string;
 }
 
+/** Sampling/runtime parameters from the agent profile. */
+export interface ModelParams {
+  temperature: number;
+  num_ctx: number;
+  think: boolean;
+}
+
+export const DEFAULT_MODEL_PARAMS: ModelParams = { temperature: 0.4, num_ctx: 16384, think: false };
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -71,14 +80,14 @@ async function httpError(res: Response, what: string): Promise<Error> {
 }
 
 /** Streams the assistant's text for a conversation. */
-export async function* streamChat(cfg: ProviderConfig, system: string, messages: ChatMessage[], signal?: AbortSignal): AsyncGenerator<string> {
+export async function* streamChat(cfg: ProviderConfig, system: string, messages: ChatMessage[], signal?: AbortSignal, params: ModelParams = DEFAULT_MODEL_PARAMS): AsyncGenerator<string> {
   if (cfg.kind === 'ollama') {
     let res: Response;
     try {
       res = await fetch(`${trimSlash(cfg.baseUrl)}/api/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: cfg.model, stream: true, messages: [{ role: 'system', content: system }, ...messages], ...(THINKING_MODELS.test(cfg.model) ? { think: false } : {}), options: { temperature: 0.4, num_ctx: 16384 } }),
+        body: JSON.stringify({ model: cfg.model, stream: true, messages: [{ role: 'system', content: system }, ...messages], ...ollamaOptions(cfg.model, params) }),
         signal,
       });
     } catch (e: any) {
@@ -102,7 +111,7 @@ export async function* streamChat(cfg: ProviderConfig, system: string, messages:
       res = await fetch(`${trimSlash(cfg.baseUrl)}/chat/completions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model: cfg.model, stream: true, temperature: 0.4, messages: [{ role: 'system', content: system }, ...messages] }),
+        body: JSON.stringify({ model: cfg.model, stream: true, temperature: params.temperature, messages: [{ role: 'system', content: system }, ...messages] }),
         signal,
       });
     } catch (e: any) {
@@ -120,7 +129,8 @@ export async function* streamChat(cfg: ProviderConfig, system: string, messages:
     return;
   }
 
-  // Anthropic (official SDK). Server-side fallbacks re-run a declined request on
+  // Anthropic (official SDK). The profile temperature is not sent: current
+  // Claude models reject non-default sampling parameters. Server-side fallbacks re-run a declined request on
   // a fallback model chosen by the API, inside the same call.
   if (!cfg.apiKey) throw new Error('Für Anthropic wird ein API-Schlüssel benötigt (Einstellungen → KI).');
   // Loaded on demand so the SDK isn't part of the initial bundle.
@@ -189,8 +199,13 @@ export async function* pullOllamaModel(baseUrl: string, model: string, signal?: 
   }
 }
 
-/** Models with a thinking mode. NOVA turns thinking off for them: design actions need fast, direct JSON. */
+/** Models with a thinking mode. Off by default (profile.model.think): design actions need fast, direct JSON. */
 const THINKING_MODELS = /^(qwen3|deepseek-r1|gpt-oss|magistral)/i;
+
+/** Ollama request fields for the profile parameters. "think" is only sent to models that support it. */
+export function ollamaOptions(model: string, p: ModelParams): { think?: boolean; options: { temperature: number; num_ctx: number } } {
+  return { ...(THINKING_MODELS.test(model) ? { think: p.think } : {}), options: { temperature: p.temperature, num_ctx: p.num_ctx } };
+}
 
 export interface LocalModel {
   id: string;

@@ -13,6 +13,8 @@ import { cpus, freemem, totalmem } from 'node:os';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import * as mcp from './mcp';
+import { createProfileStore, registerProfileIpc } from './profile';
+import { registerWebIpc } from './web';
 import { listModels, pullOllamaModel, streamChat, PROVIDER_DEFAULTS, type ProviderKind } from '../src/ai/providers';
 
 const isDev = !!process.env.NOVA_DEV_URL;
@@ -22,6 +24,7 @@ const recentFile = () => join(userDir(), 'recent.json');
 const autosaveFile = () => join(userDir(), 'autosave.nova');
 
 let win: BrowserWindow | null = null;
+const profiles = createProfileStore(userDir);
 
 // ---------- Settings ----------
 
@@ -242,6 +245,8 @@ function buildMenu() {
 const aborters = new Map<string, AbortController>();
 
 function registerIpc() {
+  registerProfileIpc(ipcMain, profiles);
+  registerWebIpc(ipcMain, () => profiles.read().tools.web);
   ipcMain.handle('project:open', async () => {
     const r = await dialog.showOpenDialog(win!, { filters: [{ name: 'NOVA-Projekt', extensions: ['nova'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -370,7 +375,7 @@ function registerIpc() {
     const ac = new AbortController();
     aborters.set(reqId, ac);
     try {
-      for await (const t of streamChat(providerConfig(), system, messages, ac.signal)) e.sender.send('ai:chunk', reqId, t);
+      for await (const t of streamChat(providerConfig(), system, messages, ac.signal, profiles.read().model)) e.sender.send('ai:chunk', reqId, t);
     } catch (err: any) {
       if (ac.signal.aborted) return;
       throw new Error(err?.message ?? String(err));
@@ -429,6 +434,7 @@ function registerIpc() {
     return { added, skipped, status: mcp.status(all) };
   });
   ipcMain.handle('mcp:call', async (_e, server: string, tool: string, args: Record<string, unknown>) => {
+    if (!profiles.read().tools.mcp) throw new Error('MCP-Werkzeuge sind im Agenten-Profil ausgeschaltet.');
     const c = readMcp()[server];
     if (!c?.enabled) throw new Error(`MCP-Server "${server}" ist nicht aktiviert.`);
     if (!c.autoApprove) {

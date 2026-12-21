@@ -1,5 +1,9 @@
-// User interface preferences and the assistant's memory. Stored locally,
-// changed by the user in Settings or by the assistant via set_ui / remember.
+// User interface preferences. Stored locally, changed by the user in Settings
+// or by the assistant via set_ui. The assistant's memory ("remember") lives in
+// the agent profile (stylePreferences); the old free-text memory is migrated once.
+
+import { addStylePreference, migrateMemory } from '../ai/profile';
+import { getProfile, saveProfile } from '../platform';
 
 export interface UiPrefs {
   accent?: string;
@@ -7,6 +11,7 @@ export interface UiPrefs {
   radius?: number;
   chatWidth?: number;
   chatDocked?: boolean;
+  /** Legacy: free-text instructions, migrated into the agent profile. */
   memory?: string;
 }
 
@@ -31,19 +36,29 @@ export function updatePrefs(patch: Record<string, unknown>): string[] {
   if (typeof patch.radius === 'number') (p.radius = clamp(Math.round(patch.radius), 0, 24)), changed.push(`Radius ${p.radius}px`);
   if (typeof patch.chatWidth === 'number') (p.chatWidth = clamp(Math.round(patch.chatWidth), 320, 900)), changed.push(`Chatbreite ${p.chatWidth}px`);
   if (typeof patch.chatDocked === 'boolean') (p.chatDocked = patch.chatDocked), changed.push(patch.chatDocked ? 'Chat angedockt' : 'Chat schwebend');
-  if (typeof patch.memory === 'string') (p.memory = patch.memory.slice(0, 4000)), changed.push('Anweisungen');
   localStorage.setItem(KEY, JSON.stringify(p));
   applyPrefs(p);
   window.dispatchEvent(new Event('nova:prefs-changed'));
   return changed;
 }
 
-export function remember(note: string) {
+/** Stores a lasting preference of the user in the agent profile. */
+export async function remember(note: string): Promise<boolean> {
+  const { profile } = await getProfile();
+  const next = addStylePreference(profile, note);
+  if (next === profile) return false;
+  await saveProfile(next, `Gemerkt: ${note.slice(0, 80)}`);
+  return true;
+}
+
+/** Moves the old free-text memory into profile.stylePreferences (once). */
+export async function migrateMemoryToProfile(): Promise<void> {
   const p = loadPrefs();
-  const line = note.trim().replace(/\s+/g, ' ').slice(0, 400);
-  if (!line) return;
-  const memory = [p.memory?.trim(), `- ${line}`].filter(Boolean).join('\n').slice(-4000);
-  updatePrefs({ memory });
+  if (!p.memory?.trim()) return;
+  const { profile } = await getProfile();
+  await saveProfile(migrateMemory(profile, p.memory), 'Alte Anweisungen übernommen');
+  delete p.memory;
+  localStorage.setItem(KEY, JSON.stringify(p));
 }
 
 function hexToRgb(h: string) {

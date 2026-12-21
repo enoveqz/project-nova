@@ -44,7 +44,7 @@ await w2.press('.ai-input textarea', 'Enter');
 await w2.waitForFunction(() => !document.querySelector('.send-btn.stop') && document.querySelectorAll('.msg.assistant').length >= 2, null, { timeout: 30000 });
 await w2.waitForTimeout(500);
 const accent = await w2.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
-const memory = await w2.evaluate(() => JSON.parse(localStorage.getItem('nova.prefs') || '{}').memory);
+const memory = await w2.evaluate(() => window.nova.profileGet().then((r) => r.profile.stylePreferences.join('; ')));
 console.log('[chat] model calls:', n, '| think flag:', seen[0]?.think, '| accent:', accent, '| memory:', memory);
 console.log('[chat] second call saw MCP output:', seen[1]?.messages.at(-1).content.includes('Szene: Cube'));
 console.log('[chat] system prompt lists MCP tool:', seen[0]?.messages[0].content.includes('mcp.Echo.scene_info'));

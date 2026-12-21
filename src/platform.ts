@@ -1,4 +1,6 @@
 // Thin platform layer: Electron (via the preload bridge) or plain browser.
+import { applyPatch, loadProfile, popHistory, pushHistory, validateProfile, type AgentProfile, type ProfileHistoryEntry } from './ai/profile';
+import type { SearchResult } from './ai/webparse';
 import { streamChat, listModels, pullOllamaModel, PROVIDER_DEFAULTS, type ChatMessage, type ModelInfo, type ProviderConfig, type ProviderKind } from './ai/providers';
 
 export interface AISettings {
@@ -44,6 +46,12 @@ export interface NovaBridge {
   getSettings: () => Promise<AISettings>;
   setSettings: (s: AISettings) => Promise<AISettings>;
   hardware: () => Promise<HardwareInfo>;
+  profileGet: () => Promise<{ profile: AgentProfile; versions: number }>;
+  profileSet: (p: AgentProfile, reason?: string) => Promise<AgentProfile>;
+  profileUpdate: (patch: unknown, reason?: string) => Promise<AgentProfile>;
+  profileUndo: () => Promise<AgentProfile | null>;
+  webSearch: (query: string) => Promise<SearchResult[]>;
+  webFetch: (url: string) => Promise<{ url: string; title: string; text: string }>;
   mcpStatus: () => Promise<McpServerStatus[]>;
   mcpSet: (name: string, patch: { enabled?: boolean; autoApprove?: boolean }) => Promise<McpServerStatus[]>;
   mcpAdd: (name: string, command: string, args: string[]) => Promise<McpServerStatus[]>;
@@ -109,6 +117,91 @@ function activeConfig(s: AISettings): ProviderConfig {
   return { kind: s.active, baseUrl: p.baseUrl, model: p.model, apiKey: p.apiKey };
 }
 
+// ---------- Agent profile ----------
+// Desktop: agent-profile.json in userData (validated in the main process).
+// Browser build: localStorage with the same validation and history.
+
+const LS_PROFILE = 'nova.agentProfile';
+const LS_PROFILE_HISTORY = 'nova.agentProfileHistory';
+const cleanIpcError = (e: any) => new Error(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+const lsJson = (k: string) => {
+  try {
+    return JSON.parse(localStorage.getItem(k) ?? 'null');
+  } catch {
+    return null;
+  }
+};
+const lsHistory = (): ProfileHistoryEntry[] => (Array.isArray(lsJson(LS_PROFILE_HISTORY)) ? lsJson(LS_PROFILE_HISTORY) : []);
+function lsSave(next: AgentProfile, reason: string) {
+  localStorage.setItem(LS_PROFILE_HISTORY, JSON.stringify(pushHistory(lsHistory(), loadProfile(lsJson(LS_PROFILE)), reason)));
+  localStorage.setItem(LS_PROFILE, JSON.stringify(next));
+  return next;
+}
+const profileChanged = () => typeof window !== 'undefined' && window.dispatchEvent(new Event('nova:profile-changed'));
+
+export async function getProfile(): Promise<{ profile: AgentProfile; versions: number }> {
+  const b = bridge();
+  if (b) return b.profileGet();
+  return { profile: loadProfile(lsJson(LS_PROFILE)), versions: lsHistory().length };
+}
+
+export async function saveProfile(p: unknown, reason = 'Einstellungen'): Promise<AgentProfile> {
+  const b = bridge();
+  let out: AgentProfile;
+  if (b) out = await b.profileSet(p as AgentProfile, reason).catch((e) => Promise.reject(cleanIpcError(e)));
+  else {
+    const r = validateProfile(p);
+    if (!r.ok) throw new Error(`Ungültiges Profil: ${r.error}`);
+    out = lsSave(r.profile, reason);
+  }
+  profileChanged();
+  return out;
+}
+
+/** Deep-merges a patch into the profile (validated). Used by update_profile and remember. */
+export async function updateProfile(patch: unknown, reason = 'Änderung'): Promise<AgentProfile> {
+  const b = bridge();
+  let out: AgentProfile;
+  if (b) out = await b.profileUpdate(patch, reason).catch((e) => Promise.reject(cleanIpcError(e)));
+  else {
+    const r = applyPatch(loadProfile(lsJson(LS_PROFILE)), patch);
+    if (!r.ok) throw new Error(`Ungültige Profiländerung: ${r.error}`);
+    out = lsSave(r.profile, reason);
+  }
+  profileChanged();
+  return out;
+}
+
+export async function undoProfile(): Promise<AgentProfile | null> {
+  const b = bridge();
+  let out: AgentProfile | null;
+  if (b) out = await b.profileUndo();
+  else {
+    const r = popHistory(lsHistory());
+    out = r?.profile ?? null;
+    if (r) {
+      localStorage.setItem(LS_PROFILE, JSON.stringify(r.profile));
+      localStorage.setItem(LS_PROFILE_HISTORY, JSON.stringify(r.history));
+    }
+  }
+  if (out) profileChanged();
+  return out;
+}
+
+// ---------- Internet (desktop only: requests run in the main process) ----------
+
+export async function webSearch(query: string): Promise<SearchResult[]> {
+  const b = bridge();
+  if (!b) throw new Error('Internetzugriff gibt es nur in der Desktop-App.');
+  return b.webSearch(query).catch((e) => Promise.reject(cleanIpcError(e)));
+}
+
+export async function webFetch(url: string): Promise<{ url: string; title: string; text: string }> {
+  const b = bridge();
+  if (!b) throw new Error('Internetzugriff gibt es nur in der Desktop-App.');
+  return b.webFetch(url).catch((e) => Promise.reject(cleanIpcError(e)));
+}
+
 // ---------- AI ----------
 
 let reqCounter = 0;
@@ -134,8 +227,9 @@ export async function aiStream(system: string, messages: ChatMessage[], onText: 
     }
   }
   const cfg = activeConfig(await getSettings());
+  const params = (await getProfile()).profile.model;
   let acc = '';
-  for await (const t of streamChat(cfg, system, messages, signal)) {
+  for await (const t of streamChat(cfg, system, messages, signal, params)) {
     acc += t;
     onText(t);
   }
