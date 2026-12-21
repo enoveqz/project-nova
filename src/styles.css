@@ -2573,7 +2573,7 @@ kbd {
 
 /* Read-aloud button under answers */
 .msg-tools { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity 0.15s; }
-.msg.assistant:hover .msg-tools, .msg-tools:focus-within, .msg-tools .icon-btn.on { opacity: 1; }
+.msg.assistant:hover .msg-tools, .msg.user:hover .msg-tools, .msg-tools:focus-within, .msg-tools .icon-btn.on { opacity: 1; }
 .icon-btn.small { width: 26px; height: 26px; }
 
 /* Voice mode */
@@ -2584,3 +2584,16 @@ kbd {
 .voice-dot.transcribing, .voice-dot.thinking, .voice-dot.loading { animation: voice-pulse 1s ease-in-out infinite; }
 .voice-dot.speaking { background: #ff5102; animation: voice-pulse 0.6s ease-in-out infinite; }
 @keyframes voice-pulse { 50% { opacity: 0.35; } }
+
+/* Chat comfort: edit, skills popup */
+.msg.user { position: relative; }
+.msg.user .msg-tools { position: absolute; right: 2px; bottom: -30px; margin: 0; }
+.msg-edit { display: flex; flex-direction: column; gap: 6px; min-width: 260px; }
+.msg-edit textarea { width: 100%; resize: vertical; font: inherit; color: inherit; background: transparent; border: 0; outline: none; }
+.msg-edit-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+.msg-edit-actions .primary { padding: 4px 12px; border-radius: 999px; }
+.skill-menu { margin: 0 12px 6px; padding: 4px; border-radius: 12px; background: var(--panel, rgba(30, 30, 32, 0.96)); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); display: flex; flex-direction: column; }
+.skill-menu button { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 7px 10px; border-radius: 8px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.skill-menu button:hover, .skill-menu button.active { background: var(--glass-bg, rgba(120, 120, 120, 0.12)); }
+.skill-menu code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; color: var(--accent, #0071e3); min-width: 82px; }
+.skill-menu span { font-size: 12px; opacity: 0.7; }

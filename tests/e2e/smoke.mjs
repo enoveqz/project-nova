@@ -14,6 +14,10 @@ const win = await app.firstWindow();
 win.on('pageerror', (e) => errors.push(String(e)));
 win.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 await win.setViewportSize?.({ width: 1600, height: 980 }).catch(() => {});
+// Chat first: NOVA starts as a plain chat; the studio opens on demand.
+await win.waitForSelector('.ai-chat');
+log('chat-first start (no canvas):', (await win.locator('[data-testid=canvas]').count()) === 0);
+await win.locator('button[title="Studio öffnen: Leinwand, Design und 3D"]').click();
 await win.waitForSelector('[data-testid=canvas]');
 log('app started:', await win.title());
 const shot = (n) => win.screenshot({ path: `${out}/${n}.png` });

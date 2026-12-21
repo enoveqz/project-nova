@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { APP_TOOLS, parseActions, runAgent, visibleText, type McpToolRef } from '../ai/agent';
 import { activityLabel, isAgentTool, runAgentTool } from '../ai/agentTools';
+import { SUBAGENTS, runSubagent } from '../ai/subagents';
+import { parseSkill, skillSuggestions } from '../ai/skills';
 import { diffDocuments, userChangesNote } from '../ai/diff';
 import type { NovaDocument } from '../core/types';
 import type { ChatMessage } from '../ai/providers';
@@ -24,6 +26,8 @@ interface UiMessage {
   streaming?: boolean;
   error?: boolean;
   attachments?: { name: string; preview?: string }[];
+  /** What a subagent is doing right now (shown while it works). */
+  activity?: string;
 }
 
 const SUGGESTIONS = [
@@ -33,6 +37,7 @@ const SUGGESTIONS = [
   'Farbpalette für eine Wellness-App',
   '3D: Torus auf Sockel, 3 Sekunden drehen lassen',
   'Mach mir einen Mega-Prompt für …',
+  '/recherche Was sind die Designtrends 2027?',
 ];
 
 export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () => void; docked?: boolean }) {
@@ -149,10 +154,14 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
 
   const providerLabel = settings ? `${PROVIDER_DEFAULTS[settings.active].label.split(' (')[0]} · ${settings.providers[settings.active].model}` : '…';
 
-  const send = async (text: string): Promise<string> => {
+  // History length before each user message, so "regenerate"/"edit" can rewind.
+  const marks = useRef<Record<string, number>>({});
+
+  const send = async (text: string, rewind?: { history: ChatMessage[] }): Promise<string> => {
     const req = text.trim();
     if (!req || busyRef.current) return '';
     busyRef.current = true;
+    const baseHistory = rewind?.history ?? history;
     let finalText = '';
     setInput('');
     const files = attachments;
@@ -181,6 +190,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
     const fullReq = attachNotes.length ? `${req}\n\n${attachNotes.join('\n\n')}` : req;
 
     const userMsg: UiMessage = { id: crypto.randomUUID(), role: 'user', text: req, attachments: attachUi };
+    marks.current[userMsg.id] = baseHistory.length;
     const asstId = crypto.randomUUID();
     setMessages((m) => [...m, userMsg, { id: asstId, role: 'assistant', text: '', streaming: true }]);
     setBusy(true);
@@ -191,9 +201,36 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
     let roundIds: Record<number, string> = { 0: asstId };
 
     try {
+      // Skills ("/recherche …", "/kritik", …) go straight to one specialist agent.
+      const skillCall = files.length ? null : parseSkill(req);
+      if (skillCall) {
+        const { skill, input } = skillCall;
+        const { profile } = await getProfile();
+        const showActivity = (activity?: string) => setMessages((m) => m.map((x) => (x.id === asstId ? { ...x, activity } : x)));
+        showActivity(`${skill.label} läuft …`);
+        const baseDeps = { webEnabled: profile.tools.web, webSearch, webFetch, updateProfile, searchKnowledge: (q: string) => searchKnowledge(q, 4, 3000) };
+        const st = useEditor.getState();
+        const answer = await runSubagent(
+          skill.agent,
+          skill.task(input),
+          {
+            transport: { stream: aiStream },
+            runTool: (t) => runAgentTool(t, baseDeps),
+            webEnabled: profile.tools.web,
+            onActivity: showActivity,
+            context: skill.withCanvas ? describeContext(st.doc, st.selection) : undefined,
+          },
+          ac.signal,
+          skill.rounds,
+        );
+        finalText = answer || 'Dazu habe ich nichts Brauchbares gefunden.';
+        setMessages((m) => m.map((x) => (x.id === asstId ? { ...x, text: finalText, activity: undefined, streaming: false } : x)));
+        setHistory([...baseHistory, { role: 'user' as const, content: req }, { role: 'assistant' as const, content: finalText }].slice(-20));
+        return finalText;
+      }
       const newHistory = await runAgent(
         { stream: aiStream },
-        history,
+        baseHistory,
         fullReq,
         {
           context: () => {
@@ -207,8 +244,23 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
             const extra: ActionResult[] = [];
             // Agent tools: internet (read-only) and the self-improving profile.
             const { profile } = await getProfile();
+            const activityId = Object.values(roundIds).at(-1) ?? asstId;
+            const showActivity = (activity?: string) => setMessages((m) => m.map((x) => (x.id === activityId ? { ...x, activity } : x)));
+            const baseDeps = { webEnabled: profile.tools.web, webSearch, webFetch, updateProfile, searchKnowledge: (q: string) => searchKnowledge(q, 4, 3000) };
             for (const a of all.filter(isAgentTool)) {
-              extra.push(await runAgentTool(a, { webEnabled: profile.tools.web, webSearch, webFetch, updateProfile, searchKnowledge: (q) => searchKnowledge(q, 4, 3000) }));
+              extra.push(
+                await runAgentTool(a, {
+                  ...baseDeps,
+                  delegate: async (agent, task) => {
+                    showActivity(`${SUBAGENTS[agent].label}-Agent arbeitet …`);
+                    try {
+                      return await runSubagent(agent, task, { transport: { stream: aiStream }, runTool: (t) => runAgentTool(t, baseDeps), webEnabled: profile.tools.web, onActivity: showActivity }, ac.signal);
+                    } finally {
+                      showActivity(undefined);
+                    }
+                  },
+                }),
+              );
             }
             // App tools: NOVA adapts its own look and memory.
             for (const a of all.filter((x) => (APP_TOOLS as readonly string[]).includes(x.tool))) {
@@ -242,6 +294,8 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
             });
             const o = outcome as ReturnType<typeof executeActions> | null;
             if (!o) return [];
+            // Chat-first: the studio opens by itself as soon as something is built.
+            if (loadPrefs().canvasOpen !== true && (o.createdIds.length || o.created3dIds.length || o.results.some((r) => r.ok))) updatePrefs({ canvasOpen: true });
             if (o.select) st.setSelection(o.select);
             else if (o.createdIds.length) st.setSelection(o.createdIds.filter((id) => !useEditor.getState().doc.pages.some((p) => p.nodes[id]?.parentId && o.createdIds.includes(p.nodes[id].parentId!))));
             if (o.created3dIds.length && !o.createdIds.length) {
@@ -291,6 +345,18 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
     }
     return finalText;
   };
+
+  /** Drops a user message and everything after it, then sends `text` again. */
+  const resend = (userId: string, text: string) => {
+    if (busyRef.current) return;
+    const idx = messages.findIndex((x) => x.id === userId);
+    if (idx < 0) return;
+    const mark = marks.current[userId];
+    setMessages(messages.slice(0, idx));
+    send(text, { history: mark != null ? history.slice(0, mark) : history });
+  };
+  const lastUserId = [...messages].reverse().find((x) => x.role === 'user')?.id;
+  const lastAssistantId = [...messages].reverse().find((x) => x.role !== 'user')?.id;
 
   // ---------- Voice mode: listen → transcribe → answer → speak → listen again ----------
   const stopVoice = () => {
@@ -405,7 +471,13 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
               </div>
             )}
             {messages.map((m) => (
-              <MessageView key={m.id} m={m} onOpenSettings={onOpenSettings} />
+              <MessageView
+                key={m.id}
+                m={m}
+                onOpenSettings={onOpenSettings}
+                onRegenerate={!busy && m.id === lastAssistantId && lastUserId ? () => resend(lastUserId, messages.find((x) => x.id === lastUserId)!.text) : undefined}
+                onEdit={!busy && m.id === lastUserId ? (text) => resend(m.id, text) : undefined}
+              />
             ))}
           </div>
           {!!attachments.length && (
@@ -425,6 +497,15 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
               <button className="link" onClick={stopVoice}>Beenden</button>
             </div>
           )}
+          {skillSuggestions(input).length > 0 && (
+            <div className="skill-menu" role="listbox" aria-label="Skills">
+              {skillSuggestions(input).map((sk) => (
+                <button key={sk.command} type="button" role="option" aria-selected={false} onClick={() => setInput(`/${sk.command} `)}>
+                  <code>/{sk.command}</code> {sk.label} <span>{sk.hint}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <form
             className="ai-input"
             onSubmit={(e) => {
@@ -442,7 +523,11 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
               rows={2}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                const sugg = skillSuggestions(input);
+                if (sugg.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !sugg.some((k) => `/${k.command}` === input.trim())))) {
+                  e.preventDefault();
+                  setInput(`/${sugg[0].command} `);
+                } else if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   send(input);
                 }
@@ -489,7 +574,9 @@ async function promptExtras() {
   return { mcpTools, profile };
 }
 
-function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () => void }) {
+function MessageView({ m, onOpenSettings, onRegenerate, onEdit }: { m: UiMessage; onOpenSettings: () => void; onRegenerate?: () => void; onEdit?: (text: string) => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const copy = (t: string) => navigator.clipboard.writeText(t).then(() => useEditor.getState().notify('Kopiert'), () => undefined);
   const [showResults, setShowResults] = useState(false);
   if (m.role === 'system')
     return (
@@ -498,6 +585,7 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
         <div>
           <p>{m.text}</p>
           <button className="link" onClick={onOpenSettings}>KI-Einstellungen öffnen</button>
+          {onRegenerate && <button className="link" onClick={onRegenerate}>Nochmal versuchen</button>}
         </div>
       </div>
     );
@@ -505,7 +593,35 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
     return (
       <div className="msg user">
         {m.attachments?.map((a) => (a.preview ? <img key={a.name} src={a.preview} alt={a.name} className="msg-thumb" /> : <span key={a.name} className="chip">{a.name}</span>))}
-        <p>{m.text}</p>
+        {editing != null ? (
+          <form
+            className="msg-edit"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (editing.trim()) onEdit?.(editing);
+              setEditing(null);
+            }}
+          >
+            <textarea autoFocus value={editing} rows={3} onChange={(e) => setEditing(e.target.value)} onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              } else if (e.key === 'Escape') setEditing(null);
+            }} />
+            <div className="msg-edit-actions">
+              <button type="button" className="link" onClick={() => setEditing(null)}>Abbrechen</button>
+              <button type="submit" className="primary">Senden</button>
+            </div>
+          </form>
+        ) : (
+          <p>{m.text}</p>
+        )}
+        {editing == null && (
+          <div className="msg-tools">
+            <button className="icon-btn small" title="Kopieren" aria-label="Nachricht kopieren" onClick={() => copy(m.text)}><Icon name="copy" size={13} /></button>
+            {onEdit && <button className="icon-btn small" title="Bearbeiten und neu senden" aria-label="Nachricht bearbeiten" onClick={() => setEditing(m.text)}><Icon name="edit" size={13} /></button>}
+          </div>
+        )}
       </div>
     );
   const text = visibleText(m.text);
@@ -530,6 +646,13 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
           >
             <Icon name={speaking ? 'stop' : 'speaker'} size={14} />
           </button>
+          <button className="icon-btn small" title="Kopieren" aria-label="Antwort kopieren" onClick={() => copy(text)}><Icon name="copy" size={14} /></button>
+          {onRegenerate && <button className="icon-btn small" title="Neu antworten" aria-label="Neu antworten" onClick={onRegenerate}><Icon name="retry" size={14} /></button>}
+        </div>
+      )}
+      {m.activity && (
+        <div className="agent-activity">
+          <span className="spinner" /> {m.activity}
         </div>
       )}
       {planning && (

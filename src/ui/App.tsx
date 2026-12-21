@@ -227,8 +227,8 @@ export function App() {
                   <>
                     <ThemeToggle />
                     <button className="round-btn" onClick={() => setDialog('settings')} title="Einstellungen & KI-Modelle"><Icon name="settings" /></button>
-                    <button className="pill-btn" onClick={() => updatePrefs({ canvasOpen: true })} title="Leinwand einblenden">
-                      <SIcon name="canvas" size={15} /> Leinwand
+                    <button className="pill-btn" onClick={() => updatePrefs({ canvasOpen: true })} title="Studio öffnen: Leinwand, Design und 3D">
+                      <SIcon name="canvas" size={15} /> Studio
                     </button>
                   </>
                 )}

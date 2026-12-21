@@ -139,7 +139,7 @@ export function TopBar({ onExport, onSettings, chatVisible, onShowChat, onCollap
 
 export const prefsLayout = () => {
   const p = loadPrefs();
-  return { canvasOpen: p.canvasOpen !== false, leftOpen: p.leftPanel === true, rightOpen: p.rightPanel !== false, sidebarCollapsed: !!p.sidebarCollapsed };
+  return { canvasOpen: p.canvasOpen === true, leftOpen: p.leftPanel === true, rightOpen: p.rightPanel !== false, sidebarCollapsed: !!p.sidebarCollapsed };
 };
 
 export function zoomBy(f: number) {

@@ -317,6 +317,7 @@ export async function importFigFile(path?: string) {
       firstChat ??= id;
     }
     if (firstChat) await useLibrary.getState().openChat(firstChat);
+    void import('../ui/prefs').then((m) => m.updatePrefs({ canvasOpen: true }));
     const extra = [failed ? `${failed} Frames nicht lesbar` : '', res.missingFonts.length ? `fehlende Schriften: ${res.missingFonts.slice(0, 3).join(', ')}` : ''].filter(Boolean).join(', ');
     ed.notify(`${res.pages.length} Seiten als Chats importiert (${frames} Frames)${extra ? `. ${extra}` : ''}.`);
   } catch (e: any) {

@@ -35,7 +35,14 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 
 export function loadPrefs(): UiPrefs {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    const p = JSON.parse(localStorage.getItem(KEY) ?? '{}') as UiPrefs & { layoutV?: number };
+    // NOVA is chat-first: the studio (canvas & 3D) starts closed once for everyone, then it is the user's choice.
+    if ((p.layoutV ?? 0) < 2) {
+      p.layoutV = 2;
+      p.canvasOpen = false;
+      localStorage.setItem(KEY, JSON.stringify(p));
+    }
+    return p;
   } catch {
     return {};
   }

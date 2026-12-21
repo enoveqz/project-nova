@@ -7,7 +7,7 @@ import type { Action, ActionResult } from './tools';
 import type { AgentProfile } from './profile';
 import { formatSearchResults, type SearchResult } from './webparse';
 
-export const AGENT_TOOLS = ['web_search', 'web_fetch', 'update_profile', 'search_knowledge'] as const;
+export const AGENT_TOOLS = ['web_search', 'web_fetch', 'update_profile', 'search_knowledge', 'delegate'] as const;
 export type AgentToolName = (typeof AGENT_TOOLS)[number];
 
 export const isAgentTool = (a: Action) => (AGENT_TOOLS as readonly string[]).includes(a.tool);
@@ -17,6 +17,7 @@ export const agentToolSchemas = {
   web_fetch: z.object({ url: z.string().min(4).max(2000) }),
   update_profile: z.object({ patch: z.record(z.string(), z.any()), reason: z.string().min(1).max(200) }),
   search_knowledge: z.object({ query: z.string().min(1).max(300) }),
+  delegate: z.object({ agent: z.enum(['research', 'writer', 'critic', 'designer']), task: z.string().min(3).max(4000) }),
 };
 
 export interface AgentToolDeps {
@@ -26,11 +27,14 @@ export interface AgentToolDeps {
   updateProfile: (patch: unknown, reason: string) => Promise<AgentProfile>;
   /** Searches the local knowledge library; returns formatted passages ('' when nothing matches). */
   searchKnowledge?: (query: string) => Promise<string>;
+  /** Runs a subagent and returns its answer. */
+  delegate?: (agent: 'research' | 'writer' | 'critic' | 'designer', task: string) => Promise<string>;
 }
 
 /** Catalog lines for the system prompt (web tools only when internet access is on). */
 export function agentToolCatalog(web: boolean): string {
   const lines = [
+    '- delegate(agent, task) – gibt eine Teilaufgabe an einen Spezial-Agenten ab und bekommt sein Ergebnis zurück: research (Fakten aus Web und Bibliothek, mit Quellen), writer (fertige Texte), critic (ehrliches Review mit Verbesserungen), designer (Gestaltungsplan vor dem Bauen). Nutze es für größere Aufgaben, nicht für einfache Fragen. Beschreibe die Aufgabe vollständig, der Agent kennt den Chat nicht.',
     '- search_knowledge(query) – durchsucht die Wissens-Bibliothek des Nutzers (seine Dateien, Projekt-Doku, Code). Nutze es bei Fragen zu seinen Projekten, zu NOVA oder zu seinem Stil.',
     '- update_profile(patch, reason) – ändert DEIN Agenten-Profil (persona, about (wer der Nutzer ist), rules[], stylePreferences[], model{temperature,num_ctx,think}, tools{web,mcp}); Arrays werden ersetzt. Nur wenn der Nutzer will, dass du dich anpasst/optimierst. Programmcode kannst und darfst du nicht ändern.',
   ];
@@ -60,6 +64,8 @@ export function activityLabel(a: Action): string {
       return `Liest ${host(String(args.url ?? ''))} …`;
     case 'update_profile':
       return 'Passt das eigene Profil an …';
+    case 'delegate':
+      return `${{ research: 'Recherche', writer: 'Text', critic: 'Kritik', designer: 'Design' }[String(args.agent)] ?? 'Spezial'}-Agent arbeitet …`;
     case 'search_knowledge':
       return `Sucht in deiner Bibliothek: „${String(args.query ?? '').slice(0, 60)}“ …`;
     case 'remember':
@@ -92,6 +98,12 @@ export async function runAgentTool(a: Action, deps: AgentToolDeps): Promise<Acti
     if (name === 'web_fetch') {
       const page = await deps.webFetch(args.url);
       return { tool: name, ok: true, message: `${host(page.url)} gelesen`, output: `${page.title ? `Titel: ${page.title}\n` : ''}URL: ${page.url}\n\n${page.text}` };
+    }
+    if (name === 'delegate') {
+      if (!deps.delegate) return { tool: name, ok: false, message: 'Spezial-Agenten sind hier nicht verfügbar.' };
+      const label = { research: 'Recherche', writer: 'Text', critic: 'Kritik', designer: 'Design' }[args.agent as string];
+      const answer = await deps.delegate(args.agent, args.task);
+      return { tool: name, ok: !!answer, message: `${label}-Agent ${answer ? 'fertig' : 'ohne Ergebnis'}`, output: answer ? `Ergebnis des ${label}-Agenten:\n${answer}\n\nNutze das Ergebnis für deine Antwort (oder deinen nova-Block, falls der Nutzer etwas gebaut haben will).` : 'Kein Ergebnis.' };
     }
     if (name === 'search_knowledge') {
       const text = deps.searchKnowledge ? await deps.searchKnowledge(args.query) : '';
