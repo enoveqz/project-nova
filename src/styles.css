@@ -2217,7 +2217,7 @@ kbd {
 .link-btn { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 11px; padding: 0 4px; }
 /* ===== end Figma features ===== */
 /* ==========================================================================
-   3D-Animation: Zeitleiste + Keyframe-Buttons (nova2-anim)
+   3D-Animation: Zeitleiste + Keyframe-Buttons
    ========================================================================== */
 .viewport3d.anim-layout {
   display: flex;
