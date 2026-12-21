@@ -146,8 +146,8 @@ kbd {
 }
 .glass {
   background: var(--glass);
-  
-  -webkit-
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow);
 }
@@ -1816,4 +1816,134 @@ select,
 .viewport-error .btn-row {
   justify-content: center;
   margin-top: 12px;
+}
+
+/* ---------- Chat-first layout: the assistant docked on the left ---------- */
+.ai-chat.docked {
+  position: relative;
+  z-index: 5;
+  flex: 0 0 var(--chat-w, 440px);
+  width: var(--chat-w, 440px);
+  min-width: 320px;
+  max-width: 900px;
+  border-radius: 0;
+  animation: none;
+  background: var(--bg-1);
+  backdrop-filter: none;
+  border-right: 1px solid var(--line);
+}
+.ai-chat.docked .ai-head {
+  cursor: default;
+  padding: 12px 16px;
+}
+.ai-chat.docked .ai-messages {
+  padding: 20px 22px;
+}
+.ai-chat.docked .msg.user,
+.ai-chat.docked .msg.assistant {
+  max-width: 100%;
+}
+.ai-chat.docked .ai-input {
+  margin: 0 14px 14px;
+  border-radius: 14px;
+  background: var(--bg-2);
+}
+.ai-dock-resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 2;
+}
+.ai-dock-resize:hover {
+  background: var(--accent-soft);
+}
+.ai-welcome h2 {
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  margin: 8px 0 10px;
+  color: var(--text);
+}
+
+/* Markdown in replies */
+.md > * + * {
+  margin-top: 8px;
+}
+.md p,
+.md li {
+  line-height: 1.55;
+}
+.md h4 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 12px 0 2px;
+}
+.md ul,
+.md ol {
+  padding-left: 18px;
+  margin: 0;
+}
+.md code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--bg-3);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.md pre {
+  background: var(--bg-0);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 0;
+}
+.md pre code {
+  background: none;
+  padding: 0;
+}
+.md a {
+  color: var(--accent);
+}
+.ai-chat.docked .msg.assistant {
+  background: none;
+  border: none;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+.mcp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  margin-bottom: 6px;
+}
+.mcp-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.mcp-row code {
+  font-size: 10.5px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.mcp-row label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.settings-textarea {
+  width: 100%;
+  min-height: 90px;
+  resize: vertical;
 }

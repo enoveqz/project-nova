@@ -8,6 +8,18 @@ export interface AISettings {
   github?: { repo: string; branch: string; folder: string; token?: string; hasToken?: boolean };
 }
 
+export interface McpServerStatus {
+  name: string;
+  command: string;
+  args: string[];
+  enabled: boolean;
+  autoApprove: boolean;
+  source?: string;
+  status: 'off' | 'connecting' | 'connected' | 'error';
+  error?: string;
+  tools: { name: string; description: string; params: string }[];
+}
+
 export interface HardwareInfo {
   platform: string;
   arch: string;
@@ -32,6 +44,12 @@ export interface NovaBridge {
   getSettings: () => Promise<AISettings>;
   setSettings: (s: AISettings) => Promise<AISettings>;
   hardware: () => Promise<HardwareInfo>;
+  mcpStatus: () => Promise<McpServerStatus[]>;
+  mcpSet: (name: string, patch: { enabled?: boolean; autoApprove?: boolean }) => Promise<McpServerStatus[]>;
+  mcpAdd: (name: string, command: string, args: string[]) => Promise<McpServerStatus[]>;
+  mcpRemove: (name: string) => Promise<McpServerStatus[]>;
+  mcpImportClaude: () => Promise<{ added: string[]; skipped: string[]; status: McpServerStatus[] }>;
+  mcpCall: (server: string, tool: string, args: Record<string, unknown>) => Promise<string>;
   githubTest: () => Promise<{ login: string; repo?: string }>;
   githubPush: (name: string, files: { ext: string; data: string; encoding: 'utf8' | 'base64' }[]) => Promise<string[]>;
   aiStream: (reqId: string, system: string, messages: ChatMessage[]) => Promise<string>;

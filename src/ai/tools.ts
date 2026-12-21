@@ -173,6 +173,8 @@ export interface ActionResult {
   id?: string;
   ref?: string;
   message: string;
+  /** Output the model must read (MCP tools); triggers another agent round. */
+  output?: string;
 }
 
 export interface ExecutionOutcome {

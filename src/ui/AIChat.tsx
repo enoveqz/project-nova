@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { runAgent, visibleText } from '../ai/agent';
+import { APP_TOOLS, runAgent, visibleText, type McpToolRef } from '../ai/agent';
 import type { ChatMessage } from '../ai/providers';
 import { PROVIDER_DEFAULTS } from '../ai/providers';
 import { describeContext, executeActions, type ActionResult } from '../ai/tools';
-import { readAsDataUrl, aiStream, getSettings, saveSettings, type AISettings } from '../platform';
+import { bridge, readAsDataUrl, aiStream, getSettings, saveSettings, type AISettings } from '../platform';
+import { loadPrefs, remember, updatePrefs } from './prefs';
+import { Markdown } from './Markdown';
 import { useEditor } from '../store/editor';
 import { importImageFile } from './actions';
 import { Icon } from './icons';
@@ -19,6 +21,7 @@ interface UiMessage {
 }
 
 const SUGGESTIONS = [
+  'Was kannst du alles?',
   'Erstelle eine Premium-Landingpage für ein futuristisches Architekturstudio: dunkle Farben, große Typografie, minimalistisches Layout.',
   'Mach die Überschrift größer und die Buttons runder.',
   'Erstelle ein minimalistisches Logo für „Nova Labs“ als SVG.',
@@ -26,7 +29,7 @@ const SUGGESTIONS = [
   'Baue eine 3D-Szene mit einem metallischen Torus auf einem Sockel.',
 ];
 
-export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () => void; docked?: boolean }) {
   const open = useEditor((s) => s.chatOpen);
   const [pos, setPos] = useState(() => ({ x: Math.max(16, window.innerWidth - 300 - 380 - 16), y: 120 }));
   const [size, setSize] = useState(() => ({ w: 380, h: Math.max(320, Math.min(480, window.innerHeight - 120 - 110)) }));
@@ -92,6 +95,19 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
     window.addEventListener('pointerup', up);
   };
 
+  const startDockResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const sx = e.clientX;
+    const w0 = loadPrefs().chatWidth ?? 440;
+    const move = (ev: PointerEvent) => updatePrefs({ chatWidth: w0 + ev.clientX - sx });
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   const providerLabel = settings ? `${PROVIDER_DEFAULTS[settings.active].label.split(' (')[0]} · ${settings.providers[settings.active].model}` : '…';
 
   const send = async (text: string) => {
@@ -143,7 +159,33 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
             const visible = el ? { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, width: el.clientWidth / vp.zoom, height: el.clientHeight / vp.zoom } : undefined;
             return describeContext(st.doc, st.selection, visible);
           },
-          execute: (actions) => {
+          execute: async (all) => {
+            const extra: ActionResult[] = [];
+            // App tools: NOVA adapts its own look and memory.
+            for (const a of all.filter((x) => (APP_TOOLS as readonly string[]).includes(x.tool))) {
+              if (a.tool === 'remember' && typeof a.args?.note === 'string') {
+                remember(a.args.note);
+                extra.push({ tool: a.tool, ok: true, message: 'gemerkt' });
+              } else if (a.tool === 'set_ui') {
+                const changed = updatePrefs(a.args ?? {});
+                extra.push({ tool: a.tool, ok: changed.length > 0, message: changed.length ? changed.join(', ') : 'keine gültigen Werte' });
+              } else extra.push({ tool: a.tool, ok: false, message: 'ungültige Argumente' });
+            }
+            // MCP tools run in the main process; the user approves each call there.
+            for (const a of all.filter((x) => x.tool.startsWith('mcp.'))) {
+              const [, server, ...rest] = a.tool.split('.');
+              const tool = rest.join('.');
+              try {
+                const b = bridge();
+                if (!b) throw new Error('MCP gibt es nur in der Desktop-App.');
+                const out = await b.mcpCall(server, tool, a.args ?? {});
+                extra.push({ tool: a.tool, ok: true, message: 'ok', output: out });
+              } catch (e: any) {
+                extra.push({ tool: a.tool, ok: false, message: String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') });
+              }
+            }
+            const actions = all.filter((x) => !x.tool.startsWith('mcp.') && !(APP_TOOLS as readonly string[]).includes(x.tool));
+            if (!actions.length) return extra;
             const st = useEditor.getState();
             let outcome: ReturnType<typeof executeActions> | null = null;
             st.apply(`KI: ${req.slice(0, 40)}`, (d) => {
@@ -157,7 +199,7 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
               st.setMode('3d');
               st.setSelection3d(o.created3dIds);
             }
-            return o.results;
+            return [...o.results, ...extra];
           },
           onAssistantText: (text, round) => {
             if (!roundIds[round]) {
@@ -173,6 +215,8 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
           },
         },
         ac.signal,
+        5,
+        await promptExtras(),
       );
       setHistory(newHistory.slice(-20));
       if (document.hidden || !document.hasFocus()) window.nova?.notify('NOVA', 'Der KI-Assistent ist fertig.');
@@ -188,13 +232,15 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
     }
   };
 
-  const style: React.CSSProperties = maximized
+  const style: React.CSSProperties = docked
+    ? {}
+    : maximized
     ? { left: 24, top: 64, width: window.innerWidth - 48, height: window.innerHeight - 88 }
     : { left: pos.x, top: pos.y, width: size.w, height: minimized ? 'auto' : size.h };
 
   return (
-    <div className={`ai-chat glass ${minimized ? 'min' : ''}`} style={style} role="dialog" aria-label="KI-Assistent" onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-      <div className="ai-head" onPointerDown={startDrag} onDoubleClick={() => setMaximized((m) => !m)}>
+    <div className={`ai-chat ${docked ? 'docked' : 'glass'} ${minimized && !docked ? 'min' : ''}`} style={style} role="dialog" aria-label="KI-Assistent" onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="ai-head" onPointerDown={docked ? undefined : startDrag} onDoubleClick={docked ? undefined : () => setMaximized((m) => !m)}>
         <span className="ai-orb" data-busy={busy} />
         <div className="ai-title">
           <b>Assistent</b>
@@ -218,23 +264,26 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
               <option value="anthropic">Cloud (Claude)</option>
             </select>
           )}
-          <button className="icon-btn" onClick={() => { setMinimized(!minimized); setMaximized(false); }} title={minimized ? 'Wiederherstellen' : 'Minimieren'}>
-            <Icon name="minimize" size={14} />
+          <button className="icon-btn" onClick={() => updatePrefs({ chatDocked: !docked })} title={docked ? 'Als schwebendes Fenster lösen' : 'Links andocken'}>
+            <Icon name={docked ? 'restore' : 'maximize'} size={13} />
           </button>
-          <button className="icon-btn" onClick={() => { setMaximized(!maximized); setMinimized(false); }} title={maximized ? 'Verkleinern' : 'Maximieren'}>
-            <Icon name={maximized ? 'restore' : 'maximize'} size={13} />
-          </button>
+          {!docked && (
+            <button className="icon-btn" onClick={() => { setMinimized(!minimized); setMaximized(false); }} title={minimized ? 'Wiederherstellen' : 'Minimieren'}>
+              <Icon name="minimize" size={14} />
+            </button>
+          )}
           <button className="icon-btn" onClick={() => useEditor.getState().toggle('chatOpen')} title="Schließen (Strg+J)">
             <Icon name="close" size={14} />
           </button>
         </div>
       </div>
-      {!minimized && (
+      {(docked || !minimized) && (
         <>
           <div className="ai-messages" ref={listRef}>
             {!messages.length && (
               <div className="ai-welcome">
-                <p>Beschreibe, was du gestalten möchtest. Ich erstelle echte, editierbare Objekte auf der Leinwand und kann Bestehendes gezielt ändern, zum Beispiel die aktuelle Auswahl.</p>
+                <h2>Hallo{loadPrefs().memory ? ' wieder' : ''}. Was machen wir?</h2>
+                <p>Frag mich alles, oder lass mich gestalten: Ich baue echte, editierbare Designs auf der Leinwand und 3D-Szenen, und über MCP steuere ich auch Programme wie Blender. Sag mir einfach, wie NOVA aussehen soll, dann passe ich auch die App an.</p>
                 <div className="ai-suggestions">
                   {SUGGESTIONS.map((s) => (
                     <button key={s} onClick={() => send(s)}>{s}</button>
@@ -289,11 +338,23 @@ export function AIChat({ onOpenSettings }: { onOpenSettings: () => void }) {
               </button>
             )}
           </form>
-          <div className="ai-resize" onPointerDown={startResize} />
+          {docked ? <div className="ai-dock-resize" onPointerDown={startDockResize} /> : <div className="ai-resize" onPointerDown={startResize} />}
         </>
       )}
     </div>
   );
+}
+
+/** Tools of connected MCP servers and the user's memory, for the system prompt. */
+async function promptExtras() {
+  let mcpTools: McpToolRef[] = [];
+  try {
+    const st = (await bridge()?.mcpStatus()) ?? [];
+    mcpTools = st.filter((x) => x.status === 'connected').flatMap((x) => x.tools.slice(0, 40).map((t) => ({ server: x.name, ...t })));
+  } catch {
+    /* no MCP */
+  }
+  return { mcpTools, memory: loadPrefs().memory };
 }
 
 function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () => void }) {
@@ -321,7 +382,7 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
   const failed = m.results?.filter((r) => !r.ok).length ?? 0;
   return (
     <div className="msg assistant">
-      {text ? <p>{text}</p> : m.streaming ? <p className="typing"><span /><span /><span /></p> : null}
+      {text ? <Markdown text={text} /> : m.streaming ? <p className="typing"><span /><span /><span /></p> : null}
       {planning && (
         <div className="agent-activity">
           <span className="spinner" /> Plane Änderungen am Projekt…

@@ -1,12 +1,35 @@
 import { toolCatalog, type Action, type ActionResult } from './tools';
 import type { ChatMessage } from './providers';
 
-export function systemPrompt(): string {
-  return `Du bist NOVA, der KI-Kreativassistent einer Design-Software mit unendlicher 2D-Leinwand und 3D-Szene.
-Du arbeitest direkt an echten, editierbaren Objekten des Projekts – ausschließlich über die unten definierten Werkzeuge.
+export interface McpToolRef {
+  server: string;
+  name: string;
+  description: string;
+  params: string;
+}
+
+export interface PromptExtras {
+  mcpTools?: McpToolRef[];
+  /** The user's own standing instructions ("Merke dir …"). */
+  memory?: string;
+}
+
+/** App-level tools (not part of the document): NOVA can adapt itself. */
+export const APP_TOOLS = ['set_ui', 'remember'] as const;
+
+export function systemPrompt(extras: PromptExtras = {}): string {
+  const mcp = extras.mcpTools?.length
+    ? `\n\nEXTERNE WERKZEUGE (MCP, z. B. Blender). Aufruf im selben nova-Block: {"tool":"mcp.<server>.<werkzeug>","args":{…}}. Du bekommst das Ergebnis danach zurück und kannst weiterarbeiten. Der Nutzer bestätigt jeden Aufruf.\n${extras.mcpTools
+        .map((t) => `- mcp.${t.server}.${t.name}(${t.params}): ${t.description}`)
+        .join('\n')}`
+    : '';
+  const memory = extras.memory?.trim() ? `\n\nANWEISUNGEN DES NUTZERS (immer beachten):\n${extras.memory.trim().slice(0, 4000)}` : '';
+  return `Du bist NOVA, ein persönlicher KI-Assistent in einer Kreativ-App mit unendlicher 2D-Leinwand und 3D-Szene.
+Du bist zuerst ein normaler, hilfreicher Gesprächspartner: Du beantwortest Fragen, erklärst, schreibst Texte, planst und denkst mit, wie ein guter Chat-Assistent.
+Wenn der Nutzer etwas gestalten will (2D oder 3D), arbeitest du direkt an echten, editierbaren Objekten des Projekts, ausschließlich über die unten definierten Werkzeuge.
 
 ANTWORTFORMAT
-1. Antworte kurz (1–4 Sätze) in der Sprache des Nutzers: was du tust und warum (Gestaltungsentscheidung).
+1. Antworte in der Sprache des Nutzers. Bei Gestaltungsaufträgen kurz (1–4 Sätze): was du tust und warum. Bei Fragen so ausführlich wie nötig, mit Markdown.
 2. Wenn etwas am Projekt geändert werden soll, hänge GENAU EINEN Codeblock an:
 \`\`\`nova
 {"actions":[{"tool":"create_frame","ref":"page","args":{"name":"Landing Page","x":0,"y":0,"width":1440,"height":1024,"fill":"#0b0b12"}},
@@ -27,6 +50,10 @@ ANTWORTFORMAT
 WERKZEUGE
 ${toolCatalog()}
 
+NOVA-APP (du kannst NOVA selbst anpassen, wenn der Nutzer das möchte)
+- set_ui {accent?:"#RRGGBB", glass?:0..1 (Stärke des Glas-Effekts), radius?:0..24, chatWidth?:320..900, chatDocked?:true|false}: ändert das Aussehen der App.
+- remember {note:"…"}: speichert eine dauerhafte Anweisung oder Vorliebe des Nutzers (z. B. Lieblingsfarben, Stil, Sprache).${mcp}${memory}
+
 Farben: Hex (#RRGGBB) oder rgba(). Verlauf als fill: {"gradient":{"angle":135,"stops":[{"offset":0,"color":"#6d5cff"},{"offset":1,"color":"#00d4ff"}]}}`;
 }
 
@@ -36,7 +63,11 @@ export function userTurn(request: string, context: string): string {
 
 export function followUpTurn(results: ActionResult[], context: string): string {
   const lines = results.map((r) => `${r.ok ? '✓' : '✗'} ${r.tool}${r.ref ? ` (${r.ref})` : ''}${r.id ? ` → ${r.id}` : ''}: ${r.message}`);
-  return `ERGEBNISSE deiner Aktionen:\n${lines.join('\n')}\n\nAKTUELLER KONTEXT:\n${context}\n\nKorrigiere NUR die fehlgeschlagenen Aktionen mit einem neuen nova-Codeblock. Wiederhole keine erfolgreichen Aktionen.`;
+  const outputs = results.filter((r) => r.output).map((r) => `--- Ausgabe ${r.tool} ---\n${r.output}`);
+  const tail = outputs.length
+    ? 'Nutze diese Ausgaben: Mach mit einem neuen nova-Block weiter, wenn noch Schritte fehlen, oder antworte abschließend ohne Codeblock. Wiederhole keine erfolgreichen Aktionen.'
+    : 'Korrigiere NUR die fehlgeschlagenen Aktionen mit einem neuen nova-Codeblock. Wiederhole keine erfolgreichen Aktionen.';
+  return `ERGEBNISSE deiner Aktionen:\n${lines.join('\n')}${outputs.length ? `\n\n${outputs.join('\n\n')}` : ''}\n\nAKTUELLER KONTEXT:\n${context}\n\n${tail}`;
 }
 
 /** Extracts the action list from a model reply. Tolerates common formatting slips. */
@@ -77,7 +108,7 @@ export interface AgentTransport {
 
 export interface AgentCallbacks {
   context: () => string;
-  execute: (actions: Action[]) => ActionResult[];
+  execute: (actions: Action[]) => ActionResult[] | Promise<ActionResult[]>;
   onAssistantText: (text: string, round: number) => void;
   onResults: (results: ActionResult[], round: number) => void;
 }
@@ -92,9 +123,11 @@ export async function runAgent(
   request: string,
   cb: AgentCallbacks,
   signal: AbortSignal,
-  maxRounds = 2,
+  maxRounds = 5,
+  extras: PromptExtras = {},
 ): Promise<ChatMessage[]> {
-  const sys = systemPrompt();
+  const sys = systemPrompt(extras);
+  let repairs = 0;
   const msgs: ChatMessage[] = [...history, { role: 'user', content: userTurn(request, cb.context()) }];
   for (let round = 0; round < maxRounds; round++) {
     let acc = '';
@@ -105,10 +138,14 @@ export async function runAgent(
     msgs.push({ role: 'assistant', content: full });
     const { actions, error } = parseActions(full);
     if (!actions.length && !error) break;
-    const results = actions.length ? cb.execute(actions) : [];
+    const results = actions.length ? await cb.execute(actions) : [];
     if (error) results.push({ tool: '(parser)', ok: false, message: error });
     cb.onResults(results, round);
-    if (results.every((r) => r.ok) || signal.aborted) break;
+    const hasOutput = results.some((r) => r.output);
+    const failed = results.some((r) => !r.ok);
+    if (signal.aborted || (!hasOutput && !failed)) break;
+    // Repairs are limited to one round; tool outputs (MCP) may chain for more rounds.
+    if (!hasOutput && repairs++ >= 1) break;
     if (round + 1 < maxRounds) msgs.push({ role: 'user', content: followUpTurn(results, cb.context()) });
   }
   // Keep history compact: older context dumps are replaced by the bare request.

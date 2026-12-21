@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { cpus, freemem, totalmem } from 'node:os';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
+import * as mcp from './mcp';
 import { listModels, pullOllamaModel, streamChat, PROVIDER_DEFAULTS, type ProviderKind } from '../src/ai/providers';
 
 const isDev = !!process.env.NOVA_DEV_URL;
@@ -108,6 +109,34 @@ function providerConfig(kind?: ProviderKind) {
   const p = s.providers[k];
   return { kind: k, baseUrl: p.baseUrl, model: p.model, apiKey: decrypt(p.apiKeyEnc) };
 }
+
+// ---------- MCP servers (own file; env values are encrypted) ----------
+
+const mcpFile = () => join(userDir(), 'mcp.json');
+function readMcp(): Record<string, mcp.McpServerConfig> {
+  try {
+    return JSON.parse(readFileSync(mcpFile(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+function writeMcp(s: Record<string, mcp.McpServerConfig>) {
+  mkdirSync(userDir(), { recursive: true });
+  writeFileSync(mcpFile(), JSON.stringify(s, null, 2));
+}
+function mcpEnv(c: mcp.McpServerConfig): Record<string, string> {
+  try {
+    return JSON.parse(decrypt(c.envEnc) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+async function connectEnabledMcp() {
+  const all = readMcp();
+  await Promise.all(Object.entries(all).filter(([, c]) => c.enabled).map(([n, c]) => mcp.connectServer(n, c, mcpEnv(c))));
+}
+// No dots: the assistant addresses tools as mcp.<server>.<tool>.
+const mcpName = (n: string) => String(n).replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60);
 
 // ---------- Recent files ----------
 
@@ -357,6 +386,74 @@ function registerIpc() {
     if (Notification.isSupported()) new Notification({ title: 'NOVA', body: `Modell ${model} ist bereit.` }).show();
   });
 
+  ipcMain.handle('mcp:status', async () => mcp.status(readMcp()));
+  ipcMain.handle('mcp:set', async (_e, name: string, patch: { enabled?: boolean; autoApprove?: boolean }) => {
+    const all = readMcp();
+    const c = all[name];
+    if (!c) throw new Error('Unbekannter Server');
+    if (typeof patch.enabled === 'boolean') c.enabled = patch.enabled;
+    if (typeof patch.autoApprove === 'boolean') c.autoApprove = patch.autoApprove;
+    writeMcp(all);
+    if (c.enabled) await mcp.connectServer(name, c, mcpEnv(c));
+    else await mcp.disconnectServer(name);
+    return mcp.status(readMcp());
+  });
+  ipcMain.handle('mcp:add', async (_e, name: string, command: string, args: string[]) => {
+    const n = mcpName(name);
+    if (!n || !String(command).trim()) throw new Error('Name und Befehl angeben.');
+    const all = readMcp();
+    all[n] = { command: String(command).trim(), args: (args ?? []).map(String), enabled: true, autoApprove: false, source: 'manuell' };
+    writeMcp(all);
+    await mcp.connectServer(n, all[n], {});
+    return mcp.status(readMcp());
+  });
+  ipcMain.handle('mcp:remove', async (_e, name: string) => {
+    const all = readMcp();
+    delete all[name];
+    writeMcp(all);
+    await mcp.disconnectServer(name);
+    return mcp.status(readMcp());
+  });
+  ipcMain.handle('mcp:importClaude', async () => {
+    const { servers, skipped } = mcp.readClaudeDesktopServers();
+    const all = readMcp();
+    const added: string[] = [];
+    for (const [n0, s] of Object.entries(servers)) {
+      const n = mcpName(n0);
+      if (!n || all[n]) continue;
+      // Imported servers start switched off: the user turns on what NOVA may use.
+      all[n] = { command: s.command, args: s.args, envEnc: Object.keys(s.env).length ? encrypt(JSON.stringify(s.env)) : undefined, enabled: false, autoApprove: false, source: 'Claude Desktop' };
+      added.push(n);
+    }
+    writeMcp(all);
+    return { added, skipped, status: mcp.status(all) };
+  });
+  ipcMain.handle('mcp:call', async (_e, server: string, tool: string, args: Record<string, unknown>) => {
+    const c = readMcp()[server];
+    if (!c?.enabled) throw new Error(`MCP-Server "${server}" ist nicht aktiviert.`);
+    if (!c.autoApprove) {
+      // Approval lives here in the main process, so the renderer (and the model) cannot skip it.
+      const preview = JSON.stringify(args ?? {}, null, 2).slice(0, 1200);
+      const r = await dialog.showMessageBox(win!, {
+        type: 'question',
+        buttons: ['Erlauben', 'Ablehnen', 'Für diesen Server immer erlauben'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'NOVA · MCP',
+        message: `Der Assistent möchte "${tool}" in "${server}" ausführen.`,
+        detail: preview,
+        noLink: true,
+      });
+      if (r.response === 1) throw new Error('Vom Nutzer abgelehnt.');
+      if (r.response === 2) {
+        const all = readMcp();
+        all[server].autoApprove = true;
+        writeMcp(all);
+      }
+    }
+    return mcp.callTool(server, tool, args ?? {});
+  });
+
   ipcMain.on('window:title', (_e, t: string) => win?.setTitle(String(t).slice(0, 200)));
   ipcMain.on('notify', (_e, title: string, body: string) => {
     if (Notification.isSupported() && !win?.isFocused()) new Notification({ title, body }).show();
@@ -367,7 +464,12 @@ app.whenReady().then(() => {
   registerIpc();
   buildMenu();
   createWindow();
+  connectEnabledMcp();
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+});
+
+app.on('before-quit', () => {
+  mcp.disconnectAll();
 });
 
 app.on('window-all-closed', () => {

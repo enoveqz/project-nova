@@ -6,6 +6,7 @@ import { autosave, bridge, loadAutosave } from '../platform';
 import { useEditor } from '../store/editor';
 import * as A from './actions';
 import { AIChat } from './AIChat';
+import { applyPrefs, loadPrefs } from './prefs';
 import { Canvas2D } from './Canvas2D';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ExportDialog, SettingsDialog } from './Dialogs';
@@ -30,6 +31,14 @@ export function zoomToFit(ids?: string[]) {
 
 export function App() {
   const mode = useEditor((s) => s.mode);
+  const chatOpen = useEditor((s) => s.chatOpen);
+  const [docked, setDocked] = useState(() => loadPrefs().chatDocked !== false);
+  useEffect(() => {
+    applyPrefs();
+    const on = () => setDocked(loadPrefs().chatDocked !== false);
+    window.addEventListener('nova:prefs-changed', on);
+    return () => window.removeEventListener('nova:prefs-changed', on);
+  }, []);
   const toast = useEditor((s) => s.toast);
   const docName = useEditor((s) => s.doc.name);
   const status = useEditor((s) => s.saveStatus);
@@ -201,6 +210,7 @@ export function App() {
     <div className="app">
       <TopBar onExport={() => setDialog('export')} onSettings={() => setDialog('settings')} />
       <div className="workspace">
+        {docked && chatOpen && <AIChat docked onOpenSettings={() => setDialog('settings')} />}
         <LeftPanel />
         <main className="stage">
           {mode === '2d' ? (
@@ -218,7 +228,7 @@ export function App() {
         </main>
         <RightPanel />
       </div>
-      <AIChat onOpenSettings={() => setDialog('settings')} />
+      {!docked && <AIChat onOpenSettings={() => setDialog('settings')} />}
       {dialog === 'export' && <ExportDialog onClose={() => setDialog(null)} />}
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {restore && (

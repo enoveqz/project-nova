@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { PROVIDER_DEFAULTS, RECOMMENDED_LOCAL_MODELS, recommendLocalModel, type ModelInfo, type ProviderKind } from '../ai/providers';
-import { aiListModels, aiPull, bridge, getSettings, hardwareInfo, isElectron, saveSettings, type AISettings, type HardwareInfo } from '../platform';
+import { aiListModels, aiPull, bridge, getSettings, hardwareInfo, isElectron, saveSettings, type AISettings, type HardwareInfo, type McpServerStatus } from '../platform';
+import { loadPrefs, updatePrefs } from './prefs';
 import { useEditor } from '../store/editor';
 import { exportAs, type ExportFormat } from './actions';
 import { Icon } from './icons';
@@ -222,6 +223,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
+          <AssistantSection />
+          {isElectron() && <McpSection />}
+
           {isElectron() && (
             <>
               <div className="section-title" style={{ marginTop: 18 }}>GitHub</div>
@@ -319,5 +323,125 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </Modal>
+  );
+}
+
+const clean = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+/** The assistant's standing instructions and the app's look (also changeable by chat). */
+function AssistantSection() {
+  const [memory, setMemory] = useState(() => loadPrefs().memory ?? '');
+  const [accent, setAccent] = useState(() => loadPrefs().accent ?? '#5560ff');
+  const [glass, setGlass] = useState(() => loadPrefs().glass ?? 0.5);
+  const [saved, setSaved] = useState(false);
+  return (
+    <>
+      <div className="section-title" style={{ marginTop: 18 }}>Assistent &amp; Aussehen</div>
+      <div className="form-rows">
+        <label>
+          Anweisungen, die der Assistent immer beachtet
+          <textarea className="settings-textarea" placeholder="z. B. Ich mag minimalistische Layouts mit viel Weißraum. Antworte locker." value={memory} onChange={(e) => setMemory(e.target.value)} />
+        </label>
+        <label>
+          Akzentfarbe
+          <input type="color" value={accent} onChange={(e) => setAccent(e.target.value)} />
+        </label>
+        <label>
+          Glas-Effekt
+          <input type="range" min={0} max={1} step={0.05} value={glass} onChange={(e) => setGlass(Number(e.target.value))} />
+        </label>
+      </div>
+      <p className="muted small">Du kannst das auch im Chat sagen, zum Beispiel „Mach die Akzentfarbe orange“ oder „Merk dir, dass ich dunkle Designs mag“.</p>
+      <div className="modal-foot left">
+        <button
+          onClick={() => {
+            updatePrefs({ memory, accent, glass });
+            setSaved(true);
+            setTimeout(() => setSaved(false), 1500);
+          }}
+        >
+          {saved ? 'Gespeichert' : 'Übernehmen'}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** MCP servers: import from Claude Desktop, add manually, switch on/off, approval mode. */
+function McpSection() {
+  const [list, setList] = useState<McpServerStatus[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [form, setForm] = useState({ name: '', command: '', args: '' });
+  const b = bridge()!;
+  const run = async (f: () => Promise<McpServerStatus[]>) => {
+    setNote(null);
+    try {
+      setList(await f());
+    } catch (e) {
+      setNote(`✗ ${clean(e)}`);
+    }
+  };
+  useEffect(() => {
+    run(() => b.mcpStatus());
+    const t = setInterval(() => b.mcpStatus().then(setList).catch(() => undefined), 3000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const label = { off: 'aus', connecting: 'startet…', connected: 'verbunden', error: 'Fehler' } as const;
+  return (
+    <>
+      <div className="section-title" style={{ marginTop: 18 }}>MCP-Server (Blender &amp; Co.)</div>
+      <p className="muted small">Damit steuert der Assistent andere Programme. Jeder Aufruf wird dir zur Bestätigung gezeigt, außer du erlaubst einem Server ausdrücklich „ohne Nachfrage“.</p>
+      {list?.map((m) => (
+        <div key={m.name} className="mcp-row">
+          <div>
+            <b>{m.name}</b> <span className={m.status === 'connected' ? 'ok-pill' : 'muted small'}>{label[m.status]}{m.status === 'connected' ? ` · ${m.tools.length} Werkzeuge` : ''}</span>
+            <code title={`${m.command} ${m.args.join(' ')}`}>{m.command} {m.args.join(' ')}</code>
+            {m.error && <p className="error-text small">{m.error}</p>}
+          </div>
+          <label><input type="checkbox" checked={m.enabled} onChange={(e) => run(() => b.mcpSet(m.name, { enabled: e.target.checked }))} /> an</label>
+          <label title="Werkzeuge ohne Bestätigung ausführen"><input type="checkbox" checked={m.autoApprove} onChange={(e) => run(() => b.mcpSet(m.name, { autoApprove: e.target.checked }))} /> ohne Nachfrage</label>
+          <button className="ghost" title="Entfernen" onClick={() => run(() => b.mcpRemove(m.name))}>✕</button>
+        </div>
+      ))}
+      {list && !list.length && <p className="muted small">Noch keine Server eingerichtet.</p>}
+      <div className="modal-foot left">
+        <button
+          onClick={async () => {
+            try {
+              const r = await b.mcpImportClaude();
+              setList(r.status);
+              setNote(r.added.length ? `✓ Übernommen: ${r.added.join(', ')}. Schalte ein, was NOVA nutzen darf.` : 'Keine neuen Server in Claude Desktop gefunden.');
+              if (r.skipped.length) setNote((n) => `${n ?? ''} Übersprungen (brauchen eigene Einstellungen): ${r.skipped.join(', ')}.`);
+            } catch (e) {
+              setNote(`✗ ${clean(e)}`);
+            }
+          }}
+        >
+          Aus Claude Desktop übernehmen
+        </button>
+        <button onClick={() => setForm({ name: 'Blender', command: 'uvx', args: 'blender-mcp' })}>Blender-Vorlage</button>
+      </div>
+      <div className="form-rows">
+        <label>
+          Name
+          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        </label>
+        <label>
+          Befehl
+          <input placeholder="z. B. uvx, npx, node" value={form.command} onChange={(e) => setForm({ ...form, command: e.target.value })} />
+        </label>
+        <label>
+          Argumente
+          <input placeholder="z. B. blender-mcp" value={form.args} onChange={(e) => setForm({ ...form, args: e.target.value })} />
+        </label>
+      </div>
+      <div className="modal-foot left">
+        <button disabled={!form.name.trim() || !form.command.trim()} onClick={() => run(() => b.mcpAdd(form.name, form.command, form.args.match(/"[^"]*"|\S+/g)?.map((a) => a.replace(/^"|"$/g, '')) ?? []))}>
+          Server hinzufügen
+        </button>
+      </div>
+      {note && <p className={note.startsWith('✗') ? 'error-text' : 'ok-text'}>{note}</p>}
+    </>
   );
 }
