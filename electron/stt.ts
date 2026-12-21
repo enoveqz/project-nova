@@ -6,7 +6,7 @@
 //  - stt:installModel  downloads a model into userData/models/whisper (progress on stt:progress)
 //  - stt:transcribe    16 kHz mono WAV (base64) → text
 
-import { app, type IpcMain } from 'electron';
+import { app, net, type IpcMain } from 'electron';
 import { execFile } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -80,7 +80,7 @@ export function registerSttIpc(ipc: IpcMain) {
     await mkdir(modelDir(), { recursive: true });
     const target = join(modelDir(), m.file);
     const part = `${target}.part`;
-    const res = await fetch(MODEL_URL(m.file), { redirect: 'follow' });
+    const res = await net.fetch(MODEL_URL(m.file), { redirect: 'follow' }); // Chromium network stack: honours system proxy settings
     if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (HTTP ${res.status})`);
     const total = Number(res.headers.get('content-length')) || m.bytes;
     let got = 0;

@@ -6,7 +6,7 @@
 //  - fig:install   downloads the official FigCraft release (~146 MB) into userData/tools/figcraft
 //  - fig:import    asks for a design file, returns its pages with one SVG per top-level frame
 
-import { app, dialog, type BrowserWindow, type IpcMain } from 'electron';
+import { app, dialog, net, type BrowserWindow, type IpcMain } from 'electron';
 import { execFile } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -166,7 +166,7 @@ async function install(onProgress: (p: { status: string; progress?: number }) =>
   const work = await mkdtemp(join(tmpdir(), 'nova-figcraft-'));
   try {
     const archive = join(work, basename(new URL(asset.url).pathname));
-    const res = await fetch(asset.url, { redirect: 'follow' });
+    const res = await net.fetch(asset.url, { redirect: 'follow' });
     if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (HTTP ${res.status})`);
     const total = Number(res.headers.get('content-length')) || asset.bytes;
     let got = 0;
