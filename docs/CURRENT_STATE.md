@@ -24,3 +24,7 @@
 - **Nicht auf Windows/macOS gestartet.** Getestet wurde nur unter Linux. Die Installer (`npm run package:win`) wurden nicht gebaut.
 - Kein Test mit GPU; 3D lief per Software-Rendering.
 - PDF-Export, GLB-Import und Drag & Drop von Dateien nur manuell im Code geprüft, nicht im E2E-Test.
+
+## 2026-12-21: .fig-Import und Leinwand-Sperre
+- **Leinwand-Sperre im Code** (`src/ai/intent.ts`): Leinwand-Aktionen laufen nur, wenn die Anfrage einen Bau-/Änderungswunsch enthält (deutsche/englische Verben wie bauen, erstellen, ändern, löschen, „mach …“). `set_ui`/`update_profile` nur, wenn der Nutzer NOVA anpassen will. Websuche, MCP (mit Freigabe) und `remember` bleiben frei. Blockierte Aktionen werden nicht ausgeführt; zusätzlich bekommt das Modell den Hinweis „nur Text“. Tests: `tests/intent.test.ts`.
+- **Figma-Datei (.fig) importieren** (Datei-Menü): nutzt FigCraft (`figcraft-cli`, MIT/Apache-2.0, unabhängige Open-Source-Implementierung). NOVA lädt FigCraft nach Rückfrage einmalig von GitHub (~146 MB) nach `userData/tools/figcraft` oder findet es unter `FIGCRAFT_CLI` bzw. `<NOVA-Ordner>/tools/figcraft`. Jede Seite wird ein eigener Chat in einem neuen Projekt mit dem Dateinamen; jede oberste Ebene behält ihre Position, Texte bleiben editierbar. Auch .sketch, .xd, .penpot. Getestet: `tests/e2e/fig.mjs` mit einer von FigCraft erzeugten Test-.fig. Mit echten Figma-Dateien noch nicht getestet (FigCraft nennt .fig „best effort“).

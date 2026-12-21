@@ -4,6 +4,7 @@ import { parseDocument, serializeDocument } from './core/serialize';
 import { useAnim } from './store/anim';
 import { useEditor } from './store/editor';
 import { zoomToFit } from './ui/App';
+import { importFigFile, useLibrary } from './store/library';
 
 declare global {
   interface Window {
@@ -25,6 +26,8 @@ window.__novaTest = {
     return results;
   },
   zoomToFit: () => zoomToFit(),
+  importFig: (path: string) => importFigFile(path),
+  library: () => ({ projects: useLibrary.getState().projects, chats: useLibrary.getState().chats, active: useLibrary.getState().activeChatId }),
   load: (text: string) => useEditor.getState().loadDocument(parseDocument(text)),
   showPage: (i: number) =>
     useEditor.setState((st) => ({ doc: { ...st.doc, activePageId: st.doc.pages[i]?.id ?? st.doc.activePageId }, selection: [] })),

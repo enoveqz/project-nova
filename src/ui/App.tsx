@@ -3,7 +3,7 @@ import { selectionBounds } from '../core/geometry';
 import { activePage } from '../core/ops';
 import { bridge } from '../platform';
 import { useEditor } from '../store/editor';
-import { openFileAsChat, useLibrary } from '../store/library';
+import { importFigFile, openFileAsChat, useLibrary } from '../store/library';
 import * as A from './actions';
 import { AIChat } from './AIChat';
 import { applyPrefs, updatePrefs } from './prefs';
@@ -88,6 +88,7 @@ export function App() {
         github: () => A.pushToGitHub(),
         importImage: A.pickAndImportImage,
         importSvg: A.pickAndImportImage,
+        importFig: () => importFigFile(),
         export: () => setDialog('export'),
         undo: s.undo,
         redo: s.redo,

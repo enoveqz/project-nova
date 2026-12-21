@@ -51,6 +51,25 @@ export interface LibraryIndex {
   chats: LibraryChat[];
 }
 
+export interface FigImportFrame {
+  id: string;
+  name: string;
+  type: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  svg: string;
+}
+export interface FigImportResult {
+  name: string;
+  file: string;
+  pages: { name: string; frames: FigImportFrame[] }[];
+  notes: string[];
+  missingFonts: string[];
+  skipped: number;
+}
+
 export interface NovaBridge {
   isElectron: true;
   openProject: () => Promise<{ path: string; content: string } | null>;
@@ -64,6 +83,10 @@ export interface NovaBridge {
   getSettings: () => Promise<AISettings>;
   setSettings: (s: AISettings) => Promise<AISettings>;
   hardware: () => Promise<HardwareInfo>;
+  figStatus: () => Promise<{ installed: boolean; path: string | null; version: string | null; downloadBytes: number | null; canDownload: boolean }>;
+  figInstall: (reqId: string) => Promise<string>;
+  figImport: (reqId: string, path?: string) => Promise<FigImportResult | null>;
+  onFigProgress: (cb: (reqId: string, p: { status: string; progress?: number }) => void) => () => void;
   profileGet: () => Promise<{ profile: AgentProfile; versions: number }>;
   profileSet: (p: AgentProfile, reason?: string) => Promise<AgentProfile>;
   profileUpdate: (patch: unknown, reason?: string) => Promise<AgentProfile>;

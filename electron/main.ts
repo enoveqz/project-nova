@@ -16,6 +16,7 @@ import * as mcp from './mcp';
 import { registerLibraryIpc } from './library';
 import { createProfileStore, registerProfileIpc } from './profile';
 import { registerWebIpc } from './web';
+import { registerFigcraftIpc } from './figcraft';
 import { listModels, pullOllamaModel, streamChat, PROVIDER_DEFAULTS, type ProviderKind } from '../src/ai/providers';
 
 const isDev = !!process.env.NOVA_DEV_URL;
@@ -208,6 +209,7 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Bild importieren…', accelerator: 'CmdOrCtrl+Shift+K', click: () => sendMenu('importImage') },
         { label: 'SVG importieren…', click: () => sendMenu('importSvg') },
+        { label: 'Figma-Datei (.fig) importieren…', click: () => sendMenu('importFig') },
         { label: 'Exportieren…', accelerator: 'CmdOrCtrl+Shift+E', click: () => sendMenu('export') },
         { label: 'Auf GitHub sichern', accelerator: 'CmdOrCtrl+Shift+G', click: () => sendMenu('github') },
         { type: 'separator' },
@@ -248,6 +250,7 @@ const aborters = new Map<string, AbortController>();
 function registerIpc() {
   registerProfileIpc(ipcMain, profiles);
   registerWebIpc(ipcMain, () => profiles.read().tools.web);
+  registerFigcraftIpc(ipcMain, () => win);
   ipcMain.handle('project:open', async () => {
     const r = await dialog.showOpenDialog(win!, { filters: [{ name: 'NOVA-Projekt', extensions: ['nova'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return null;

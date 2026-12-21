@@ -3,6 +3,7 @@ import { toolDescriptions, toolSchemas, type Action, type ActionResult, type Too
 import type { ChatMessage } from './providers';
 import { agentToolCatalog } from './agentTools';
 import { profilePrompt, type AgentProfile } from './profile';
+import { filterActions, gateFor, NO_CANVAS_HINT } from './intent';
 
 export interface McpToolRef {
   server: string;
@@ -121,7 +122,7 @@ NOVA: Schwarzer Pill-Button mit weißer Schrift.
 
 export function userTurn(request: string, context: string, userChanges = ''): string {
   const changes = userChanges.trim() ? `\n\n${userChanges.trim()}` : '';
-  const mega = isMegaPromptRequest(request) ? `\n\n${MEGA_PROMPT_REMINDER}` : '';
+  const mega = isMegaPromptRequest(request) ? `\n\n${MEGA_PROMPT_REMINDER}` : !gateFor(request).canvas ? `\n\n${NO_CANVAS_HINT}` : '';
   return `KONTEXT (aktueller Projektzustand):\n${context}${changes}\n\nANFRAGE:\n${request}${mega}`;
 }
 
@@ -189,6 +190,8 @@ export interface AgentCallbacks {
   execute: (actions: Action[]) => ActionResult[] | Promise<ActionResult[]>;
   onAssistantText: (text: string, round: number) => void;
   onResults: (results: ActionResult[], round: number) => void;
+  /** Actions dropped because the request did not ask for them (not executed). */
+  onBlocked?: (actions: Action[], round: number) => void;
   /** Fresh prompt extras after the model changed its own profile (update_profile). */
   refreshExtras?: () => PromptExtras | Promise<PromptExtras>;
 }
@@ -208,6 +211,7 @@ export async function runAgent(
 ): Promise<ChatMessage[]> {
   let sys = systemPrompt(extras);
   let repairs = 0;
+  const gate = gateFor(request);
   const msgs: ChatMessage[] = [...history, { role: 'user', content: userTurn(request, cb.context(), extras.userChanges) }];
   for (let round = 0; round < maxRounds; round++) {
     let acc = '';
@@ -216,7 +220,11 @@ export async function runAgent(
       cb.onAssistantText(acc, round);
     }, signal);
     msgs.push({ role: 'assistant', content: full });
-    const { actions, error } = parseActions(full);
+    const parsed = parseActions(full);
+    // Hard gate: canvas/self changes only when the user asked for them, whatever the model wrote.
+    const { allowed: actions, blocked } = filterActions(parsed.actions, gate);
+    const error = blocked.length && !actions.length ? undefined : parsed.error;
+    if (blocked.length) cb.onBlocked?.(blocked, round);
     if (!actions.length && !error) break;
     const results = actions.length ? await cb.execute(actions) : [];
     if (error) results.push({ tool: '(parser)', ok: false, message: error });

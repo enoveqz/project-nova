@@ -3,6 +3,7 @@
 // platform.library (Electron userData/library, browser localStorage).
 import { create } from 'zustand';
 import { createDocument } from '../core/factory';
+import { documentFromFigPage } from '../core/figImport';
 import { parseDocument, serializeDocument } from '../core/serialize';
 import type { NovaDocument } from '../core/types';
 import { bridge, library, pickFile, type LibraryChat, type LibraryProject } from '../platform';
@@ -273,5 +274,54 @@ export async function openFileAsChat(path?: string) {
     useEditor.getState().notify('Projekt als neuer Chat geöffnet.');
   } catch (e: any) {
     useEditor.getState().notify(String(e?.message ?? e), 'error');
+  }
+}
+
+/**
+ * File → Figma-Datei importieren: reads a .fig (or .sketch/.xd/.penpot) with FigCraft and
+ * puts every page into its own chat, grouped in a new project named after the file.
+ * FigCraft (~146 MB) is downloaded once, only after the user agreed.
+ */
+export async function importFigFile(path?: string) {
+  const b = bridge();
+  const ed = useEditor.getState();
+  if (!b) return ed.notify('Figma-Dateien kann nur die Desktop-App importieren.', 'error');
+  const reqId = crypto.randomUUID();
+  const off = b.onFigProgress((id, p) => {
+    if (id === reqId) ed.notify(p.progress != null && p.progress < 1 ? `${p.status} … ${Math.round(p.progress * 100)} %` : p.status);
+  });
+  try {
+    const st = await b.figStatus();
+    if (!st.installed) {
+      if (!st.canDownload) return ed.notify('FigCraft gibt es für dieses System nicht als Download.', 'error');
+      const mb = Math.round((st.downloadBytes ?? 0) / 1e6);
+      const ok = window.confirm(
+        `Für .fig-Dateien braucht NOVA einmalig FigCraft (Open Source, MIT/Apache-2.0).\nDownload von GitHub: ca. ${mb} MB, danach ca. 140 MB auf der Festplatte.\nJetzt herunterladen?`,
+      );
+      if (!ok) return;
+      await b.figInstall(reqId);
+    }
+    const res = await b.figImport(reqId, path);
+    if (!res) return;
+    if (!res.pages.length) return ed.notify('In der Datei wurden keine Frames gefunden.', 'error');
+    const lib = useLibrary.getState();
+    const projectId = await lib.newProject(res.name);
+    let frames = 0,
+      failed = res.skipped;
+    let firstChat: string | null = null;
+    for (const p of res.pages) {
+      const { doc, imported, failed: f } = documentFromFigPage(`${res.name} – ${p.name}`, p.name, p.frames);
+      frames += imported;
+      failed += f;
+      const id = await useLibrary.getState().newChat(projectId, doc, p.name);
+      firstChat ??= id;
+    }
+    if (firstChat) await useLibrary.getState().openChat(firstChat);
+    const extra = [failed ? `${failed} Frames nicht lesbar` : '', res.missingFonts.length ? `fehlende Schriften: ${res.missingFonts.slice(0, 3).join(', ')}` : ''].filter(Boolean).join(', ');
+    ed.notify(`${res.pages.length} Seiten als Chats importiert (${frames} Frames)${extra ? `. ${extra}` : ''}.`);
+  } catch (e: any) {
+    ed.notify(`Import fehlgeschlagen: ${String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'error');
+  } finally {
+    off();
   }
 }

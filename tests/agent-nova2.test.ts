@@ -187,7 +187,8 @@ describe('chat-first prompt', () => {
     expect(isMegaPromptRequest('megaprompt bitte')).toBe(true);
     expect(isMegaPromptRequest('Mach den Button größer')).toBe(false);
     expect(userTurn('Mach einen Mega Prompt zu X', 'ctx')).toContain(MEGA_PROMPT_REMINDER);
-    expect(userTurn('Hallo', 'ctx')).not.toContain('HINWEIS');
+    expect(userTurn('Hallo', 'ctx')).not.toContain(MEGA_PROMPT_REMINDER);
+    expect(userTurn('Mach den Button größer', 'ctx')).not.toContain('HINWEIS');
   });
 
   it('puts user changes into the turn and compacts them away later', () => {
