@@ -1,4 +1,4 @@
-# NOVA 2 – Spezifikation (aufgewerteter Auftrag)
+# NOVA – Spezifikation (aufgewerteter Auftrag)
 
 > Quelle: Enis' Auftrag vom 21.12.2026, geschärft. Diese Datei ist die Grundlage für alle Arbeitspakete.
 

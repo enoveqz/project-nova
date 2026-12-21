@@ -2193,7 +2193,7 @@ kbd {
   background: transparent;
 }
 
-/* ===== Figma features (auto layout, components, styles, grids) — nova2-figma ===== */
+/* ===== Figma features (auto layout, components, styles, grids) ===== */
 .al-dir { align-items: center; gap: 4px; }
 .al-dir .num-field { flex: 1; min-width: 0; }
 .al-pad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px; }

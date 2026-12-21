@@ -1,4 +1,4 @@
-// E2E for the NOVA 2 agent: chat-first, web_search chained through a locally
+// E2E for the agent: chat-first, web_search chained through a locally
 // served fake search page (NOVA_SEARCH_URL), status quo diff of hand edits,
 // self-improving profile (update_profile + undo, params reach Ollama),
 // Mega-Prompt reminder and the web_fetch private-address block.

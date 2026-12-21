@@ -323,7 +323,7 @@ await win.keyboard.press('Control+Alt+k');
 const isComp = await store((id) => { const s = window.__nova.getState(); return !!s.doc.pages.find((x) => x.id === s.doc.activePageId).nodes[id].isComponent; }, al.id);
 log('component created:', isComp);
 if (!isComp) throw new Error('Ctrl+Alt+K failed');
-// The layers panel is hidden by default in the NOVA 2 shell.
+// The layers panel is hidden by default in the shell.
 if (!(await win.locator('.left-panel').count())) await win.locator('button[title="Ebenen einblenden"]').click();
 await win.locator('.left-panel .panel-tabs button[title=Assets]').click();
 await win.locator('[data-testid=component-item]').first().click();

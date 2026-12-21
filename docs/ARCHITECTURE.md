@@ -75,7 +75,7 @@ Anbieter (`providers.ts`): Ollama (NDJSON-Streaming), OpenAI-kompatibel (SSE), A
 - Die KI kann nur typisierte Tools aufrufen; kein `eval`, kein Dateisystemzugriff, kein Programmcode. Netzwerk nur lesend über `web_search`/`web_fetch` im Hauptprozess (abschaltbar, dort erzwungen).
 - SVG-Import parst nur Geometrie und Text; Skripte und externe Ressourcen werden ignoriert.
 
-## App-Shell und Bibliothek (NOVA 2)
+## App-Shell und Bibliothek (NOVA)
 
 - **Layout** (`src/ui/App.tsx`): Seitenleiste (`Sidebar.tsx`) · Chat-Bereich (`AIChat` angedockt, Breite per Trenner) · Leinwand-Karte (`TopBar`, `LeftPanel`, Bühne, `RightPanel`). Chat und Leinwand sind einzeln einklappbar (nur Chat = zentrierte Spalte wie Claude). Layout, Panels und Design (`theme: system|light|dark`) liegen in `src/ui/prefs.ts`; das Design wird als `data-theme` auf `<html>` gesetzt.
 - **Design-Tokens** (`src/styles.css`): helle/dunkle Flächen, Akzent `#0071e3`, Orange/Grün/Gelb als Signalfarben, Glas ohne Rand/Glow, Radius 10 px, Steuerelemente 32 px. Alte Variablen (`--bg-1`, `--line` …) bleiben als Aliase.
