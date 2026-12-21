@@ -22,6 +22,11 @@ export interface UiPrefs {
   leftPanel?: boolean;
   rightPanel?: boolean;
   sidebarCollapsed?: boolean;
+  /** Read-aloud: engine, voice (edge-tts id), rate in percent, read every answer automatically. */
+  voiceEngine?: 'edge' | 'system';
+  voice?: string;
+  voiceRate?: number;
+  voiceAuto?: boolean;
 }
 
 const KEY = 'nova.prefs';
@@ -49,6 +54,10 @@ export function updatePrefs(patch: Record<string, unknown>): string[] {
     p.theme = patch.theme;
     changed.push({ system: 'Design wie System', light: 'Helles Design', dark: 'Dunkles Design' }[patch.theme]);
   }
+  if (patch.voiceEngine === 'edge' || patch.voiceEngine === 'system') (p.voiceEngine = patch.voiceEngine), changed.push(patch.voiceEngine === 'edge' ? 'Stimme: edge-tts' : 'Stimme: Windows');
+  if (typeof patch.voice === 'string' && /^[a-z]{2,3}-[A-Z]{2,4}(-[A-Za-z]+)?-[A-Za-z]+Neural$/.test(patch.voice)) (p.voice = patch.voice), changed.push(`Stimme ${patch.voice}`);
+  if (typeof patch.voiceRate === 'number') (p.voiceRate = clamp(Math.round(patch.voiceRate), -50, 100)), changed.push(`Sprechtempo ${p.voiceRate}%`);
+  if (typeof patch.voiceAuto === 'boolean') (p.voiceAuto = patch.voiceAuto), changed.push(patch.voiceAuto ? 'Antworten vorlesen an' : 'Antworten vorlesen aus');
   for (const k of ['canvasOpen', 'leftPanel', 'rightPanel', 'sidebarCollapsed'] as const) {
     if (typeof patch[k] === 'boolean') (p[k] = patch[k] as boolean), changed.push(k);
   }

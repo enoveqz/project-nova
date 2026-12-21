@@ -95,6 +95,8 @@ export interface NovaBridge {
   getSettings: () => Promise<AISettings>;
   setSettings: (s: AISettings) => Promise<AISettings>;
   hardware: () => Promise<HardwareInfo>;
+  voiceStatus: (recheck?: boolean) => Promise<{ edgeTts: boolean; version: string | null }>;
+  voiceSpeak: (text: string, voice: string, rate: number) => Promise<string>;
   knowledgeStatus: () => Promise<KnowledgeSourceInfo[]>;
   knowledgeAddFiles: () => Promise<KnowledgeSourceInfo[]>;
   knowledgeAddFolder: () => Promise<KnowledgeSourceInfo[]>;

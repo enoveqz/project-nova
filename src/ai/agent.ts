@@ -107,7 +107,7 @@ AKTIONSBLOCK (genau einer, am Ende der Antwort)
 
 WERKZEUGE (? = optional)
 ${compactCatalog()}
-- set_ui(accent?, glass?:0..1, radius?:0..24, chatWidth?:320..900, chatDocked?) – ändert das Aussehen von NOVA.
+- set_ui(accent?, glass?:0..1, radius?:0..24, chatWidth?:320..900, chatDocked?, voiceAuto?, voice?, voiceRate?:-50..100) – ändert Aussehen und Stimme von NOVA (voiceAuto = Antworten vorlesen).
 - remember(note) – merkt sich eine Vorliebe des Nutzers dauerhaft.
 ${agentToolCatalog(webOn)}${mcp}
 

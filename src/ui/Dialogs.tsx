@@ -6,6 +6,7 @@ import { loadPrefs, migrateMemoryToProfile, updatePrefs } from './prefs';
 import { useEditor } from '../store/editor';
 import { exportAs, type ExportFormat } from './actions';
 import { Icon } from './icons';
+import { DEFAULT_VOICE, EDGE_VOICES, edgeTtsAvailable, speak } from './voice';
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -227,6 +228,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <AgentProfileSection />
           {isElectron() && <KnowledgeSection />}
           <AssistantSection />
+          <VoiceSection />
           {isElectron() && <McpSection />}
 
           {isElectron() && (
@@ -476,6 +478,66 @@ function AgentProfileSection() {
 }
 
 /** The app's look (also changeable by chat). */
+function VoiceSection() {
+  const [p, setP] = useState(() => loadPrefs());
+  const [edge, setEdge] = useState<boolean | null>(null);
+  useEffect(() => {
+    edgeTtsAvailable().then(setEdge);
+  }, []);
+  const set = (patch: Record<string, unknown>) => {
+    updatePrefs(patch);
+    setP(loadPrefs());
+  };
+  const engine = p.voiceEngine ?? 'edge';
+  return (
+    <>
+      <div className="section-title" style={{ marginTop: 18 }}>Stimme</div>
+      <p className="muted small">
+        NOVA liest Antworten vor. Mit edge-tts (wie in deinem Voiceover-Skript) klingen die Stimmen natürlich; der Text geht dafür an Microsofts Sprachdienst. Die Windows-Stimmen laufen offline.
+      </p>
+      <div className="form-rows">
+        <label>
+          Engine
+          <select className="select" value={engine} onChange={(e) => set({ voiceEngine: e.target.value })}>
+            <option value="edge">edge-tts (natürlich, online)</option>
+            <option value="system">Windows-Stimmen (offline)</option>
+          </select>
+        </label>
+        {engine === 'edge' && (
+          <label>
+            Stimme
+            <select className="select" value={p.voice ?? DEFAULT_VOICE} onChange={(e) => set({ voice: e.target.value })}>
+              {EDGE_VOICES.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          Tempo
+          <input type="range" min={-50} max={50} step={5} value={p.voiceRate ?? 0} onChange={(e) => set({ voiceRate: Number(e.target.value) })} />
+          <span className="muted small" style={{ minWidth: 40 }}>{(p.voiceRate ?? 0) > 0 ? '+' : ''}{p.voiceRate ?? 0} %</span>
+        </label>
+      </div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '8px 0' }}>
+        <input type="checkbox" checked={!!p.voiceAuto} onChange={(e) => set({ voiceAuto: e.target.checked })} /> Jede Antwort automatisch vorlesen
+      </label>
+      {engine === 'edge' && edge === false && (
+        <p className="error-text small">
+          edge-tts wurde nicht gefunden. Installiere es mit <code>python -m pip install edge-tts</code>{' '}
+          <button className="link" onClick={() => edgeTtsAvailable(true).then(setEdge)}>Erneut prüfen</button>. Bis dahin nimmt NOVA die Windows-Stimmen.
+        </p>
+      )}
+      {engine === 'edge' && edge && <p className="ok-text small">edge-tts gefunden.</p>}
+      <div className="modal-foot left">
+        <button onClick={() => speak('Hallo, ich bin NOVA. So klinge ich.', 'test').catch((e) => useEditor.getState().notify(clean(e), 'error'))}>Probehören</button>
+      </div>
+    </>
+  );
+}
+
 function AssistantSection() {
   const [accent, setAccent] = useState(() => loadPrefs().accent ?? '#0071e3');
   const [glass, setGlass] = useState(() => loadPrefs().glass ?? 0.5);

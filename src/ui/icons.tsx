@@ -61,6 +61,8 @@ const P: Record<string, string> = {
   extrude: 'M4 14l8-4 8 4-8 4zM4 14v-6l8-4 8 4v6M12 10v8',
   cpu: 'M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4',
   check: 'M5 12l5 5 9-10',
+  speaker: 'M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12',
+  mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM5 11a7 7 0 0014 0M12 18v3',
   alert: 'M12 8v5M12 16v.5M10.3 3.9L2.5 18a2 2 0 001.7 3h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z',
   bot: 'M5 8h14v11H5zM12 4v4M9 13v1M15 13v1M2 12v3M22 12v3',
   // Figma features

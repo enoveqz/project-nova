@@ -34,3 +34,8 @@
 - **Über mich** (`profile.about`): Zusammenfassung des Nutzers, Teil des System-Prompts, in den Einstellungen editierbar. Alte Profile bekommen den Standardtext automatisch.
 - Leinwand-Sperre: „Wie/Wo/Warum … ich …“-Fragen gelten nicht als Bau-Auftrag.
 - Tests: `tests/knowledge.test.ts`, `tests/e2e/knowledge.mjs`.
+
+## 2026-12-21: Vorlesen (Stimme)
+- Antworten vorlesen über **edge-tts** (Python-Paket des Nutzers, `python -m edge_tts`, LGPL-3.0/MIT; NOVA startet es nur als eigenes Programm mit festen Argumenten, Text per Temp-Datei). Der Text geht an Microsofts Sprachdienst. Ohne edge-tts: Windows-Stimmen (speechSynthesis, offline).
+- Einstellungen → Stimme: Engine, Stimme (u. a. en-US-AndrewNeural aus seinem Skript), Tempo, „Jede Antwort automatisch vorlesen“. Lautsprecher-Knopf unter jeder Antwort. `set_ui` kann voiceAuto/voice/voiceRate setzen.
+- Tests: `tests/voice.test.ts`, `tests/e2e/voice.mjs` (mit `NOVA_PYTHON` auf ein Skript, das `tests/fixtures/fake-edge-tts.mjs` startet). Mit echtem edge-tts nicht getestet (Container erreicht Microsofts Dienst nicht).

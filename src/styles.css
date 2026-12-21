@@ -2570,3 +2570,8 @@ kbd {
 .kb-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
 .kb-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--glass-bg, rgba(120, 120, 120, 0.08)); }
 .kb-row button.small { font-size: 12px; padding: 3px 8px; }
+
+/* Read-aloud button under answers */
+.msg-tools { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity 0.15s; }
+.msg.assistant:hover .msg-tools, .msg-tools:focus-within, .msg-tools .icon-btn.on { opacity: 1; }
+.icon-btn.small { width: 26px; height: 26px; }

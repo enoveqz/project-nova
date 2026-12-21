@@ -12,6 +12,7 @@ import { Markdown } from './Markdown';
 import { useEditor } from '../store/editor';
 import { importImageFile } from './actions';
 import { Icon } from './icons';
+import { onVoiceChange, playingMessage, speak, stopSpeaking } from './voice';
 import { loadChatMessages, saveChatMessages, useLibrary } from '../store/library';
 
 interface UiMessage {
@@ -260,6 +261,12 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
         { ...(await promptExtras()), userChanges, knowledge: await searchKnowledge(req) },
       );
       setHistory(newHistory.slice(-20));
+      if (loadPrefs().voiceAuto) {
+        const last = [...newHistory].reverse().find((h) => h.role === 'assistant');
+        const said = last ? visibleText(last.content) : '';
+        const lastId = Object.values(roundIds).at(-1) ?? asstId;
+        if (said) speak(said, lastId).catch(() => undefined);
+      }
       if (document.hidden || !document.hasFocus()) window.nova?.notify('NOVA', 'Der KI-Assistent ist fertig.');
     } catch (e: any) {
       if (!ac.signal.aborted) {
@@ -399,6 +406,8 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
       </div>
     );
   const text = visibleText(m.text);
+  const [speaking, setSpeaking] = useState(playingMessage() === m.id);
+  useEffect(() => onVoiceChange((id) => setSpeaking(id === m.id)), [m.id]);
   const planning = m.streaming && /```(nova|json)/.test(m.text);
   // Compact activity line: "Sucht im Web …", "Liest … ", or the default planning label.
   const activity = planning ? [...new Set(parseActions(m.text).actions.map(activityLabel))].join(' · ') || 'Plant Änderungen am Projekt …' : '';
@@ -408,6 +417,18 @@ function MessageView({ m, onOpenSettings }: { m: UiMessage; onOpenSettings: () =
   return (
     <div className="msg assistant">
       {text ? <Markdown text={text} /> : m.streaming ? <p className="typing"><span /><span /><span /></p> : null}
+      {text && !m.streaming && (
+        <div className="msg-tools">
+          <button
+            className={`icon-btn small ${speaking ? 'on' : ''}`}
+            title={speaking ? 'Vorlesen stoppen' : 'Vorlesen'}
+            aria-label={speaking ? 'Vorlesen stoppen' : 'Vorlesen'}
+            onClick={() => (speaking ? stopSpeaking() : speak(text, m.id).catch((e) => useEditor.getState().notify(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error')))}
+          >
+            <Icon name={speaking ? 'stop' : 'speaker'} size={14} />
+          </button>
+        </div>
+      )}
       {planning && (
         <div className="agent-activity">
           <span className="spinner" /> {activity}

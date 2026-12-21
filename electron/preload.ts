@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('nova', {
   knowledgeRemove: (id: string) => ipcRenderer.invoke('knowledge:remove', id),
   knowledgeSetEnabled: (id: string, on: boolean) => ipcRenderer.invoke('knowledge:setEnabled', id, on),
   knowledgeSearch: (q: string, k?: number) => ipcRenderer.invoke('knowledge:search', q, k),
+  voiceStatus: (recheck?: boolean) => ipcRenderer.invoke('voice:status', recheck),
+  voiceSpeak: (text: string, voice: string, rate: number) => ipcRenderer.invoke('voice:speak', text, voice, rate),
   hardware: () => ipcRenderer.invoke('system:hardware'),
   aiStream: (reqId: string, system: string, messages: unknown[]) => ipcRenderer.invoke('ai:stream', reqId, system, messages),
   aiAbort: (reqId: string) => ipcRenderer.send('ai:abort', reqId),
