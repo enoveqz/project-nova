@@ -168,7 +168,8 @@ describe('chat-first prompt', () => {
     expect((p.match(/^Nutzer: /gm) ?? []).length).toBe(2);
     expect(p).toContain('web_search(query)');
     expect(p).toContain('update_profile(patch, reason)');
-    expect(p.length).toBeLessThan(9000);
+    // ~3k tokens incl. the Figma + animation tools: fits a 16k context.
+    expect(p.length).toBeLessThan(12000);
   });
 
   it('uses persona, rules and preferences from the profile and honours tool switches', () => {

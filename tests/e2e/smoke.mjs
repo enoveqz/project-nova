@@ -182,7 +182,8 @@ await win.waitForTimeout(450);
 const p2 = await livePos();
 log('live sphere pos (x,y,z,t):', [p0, p1, p2].map((p) => p.map((v) => v.toFixed(2)).join(',')).join(' → '));
 if (!(p1[3] > p0[3] && p2[3] > p1[3])) throw new Error('playhead did not advance');
-if (!(p1[0] > p0[0] + 0.05 && p2[0] > p1[0] + 0.05)) throw new Error('animation did not move the object');
+// Eased keys move slowly at first, so only require overall movement.
+if (!(p2[0] > p0[0] + 0.05 && p1[0] >= p0[0])) throw new Error('animation did not move the object');
 await win.keyboard.press('Space'); // pause via keyboard (3D focused)
 await win.waitForTimeout(100);
 const playingAfterSpace = await store(() => window.__novaAnim.getState().playing);
@@ -322,6 +323,8 @@ await win.keyboard.press('Control+Alt+k');
 const isComp = await store((id) => { const s = window.__nova.getState(); return !!s.doc.pages.find((x) => x.id === s.doc.activePageId).nodes[id].isComponent; }, al.id);
 log('component created:', isComp);
 if (!isComp) throw new Error('Ctrl+Alt+K failed');
+// The layers panel is hidden by default in the NOVA 2 shell.
+if (!(await win.locator('.left-panel').count())) await win.locator('button[title="Ebenen einblenden"]').click();
 await win.locator('.left-panel .panel-tabs button[title=Assets]').click();
 await win.locator('[data-testid=component-item]').first().click();
 const inst = await store(() => { const s = window.__nova.getState(); const p = s.doc.pages.find((x) => x.id === s.doc.activePageId); const n = p.nodes[s.selection[0]]; return { id: n.id, of: n.instanceOf }; });
