@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { PROVIDER_DEFAULTS, RECOMMENDED_LOCAL_MODELS, recommendLocalModel, type ModelInfo, type ProviderKind } from '../ai/providers';
-import { aiListModels, aiPull, bridge, getProfile, getSettings, hardwareInfo, isElectron, saveProfile, saveSettings, undoProfile, type AISettings, type HardwareInfo, type McpServerStatus } from '../platform';
-import { validateProfile, type AgentProfile } from '../ai/profile';
+import { aiListModels, aiPull, bridge, getProfile, getSettings, hardwareInfo, isElectron, saveProfile, saveSettings, undoProfile, type AISettings, type HardwareInfo, type KnowledgeSourceInfo, type McpServerStatus } from '../platform';
+import { DEFAULT_ABOUT, validateProfile, type AgentProfile } from '../ai/profile';
 import { loadPrefs, migrateMemoryToProfile, updatePrefs } from './prefs';
 import { useEditor } from '../store/editor';
 import { exportAs, type ExportFormat } from './actions';
@@ -225,6 +225,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <AgentProfileSection />
+          {isElectron() && <KnowledgeSection />}
           <AssistantSection />
           {isElectron() && <McpSection />}
 
@@ -334,6 +335,81 @@ const clean = (e: any) => String(e?.message ?? e).replace(/^Error invoking remot
  * The self-improving agent profile: persona, rules, preferences, model params
  * and tool switches as validated JSON, with undo (last 20 versions).
  */
+function AboutEditor({ profile, onSave }: { profile: AgentProfile; onSave: (about: string) => void }) {
+  const [about, setAbout] = useState(profile.about);
+  useEffect(() => setAbout(profile.about), [profile.about]);
+  return (
+    <>
+      <div className="small" style={{ fontWeight: 600, margin: '4px 0' }}>Über mich</div>
+      <p className="muted small">Was das Modell über dich wissen soll. Es bekommt diesen Text bei jeder Anfrage.</p>
+      <textarea className="settings-textarea" rows={7} value={about} onChange={(e) => setAbout(e.target.value)} aria-label="Über mich" maxLength={3000} />
+      <div className="modal-foot left" style={{ marginBottom: 10 }}>
+        <button disabled={about === profile.about} onClick={() => onSave(about)}>Speichern</button>
+        {about !== DEFAULT_ABOUT && <button className="ghost" onClick={() => setAbout(DEFAULT_ABOUT)}>Standardtext</button>}
+      </div>
+    </>
+  );
+}
+
+function KnowledgeSection() {
+  const [sources, setSources] = useState<KnowledgeSourceInfo[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const b = bridge()!;
+  useEffect(() => {
+    b.knowledgeStatus().then(setSources, () => undefined);
+  }, []);
+  const run = async (f: () => Promise<KnowledgeSourceInfo[]>, ok?: string) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const before = sources.length;
+      const next = await f();
+      setSources(next);
+      if (ok && next.length !== before) setNote(`✓ ${ok}`);
+    } catch (e) {
+      setNote(`✗ ${clean(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="section-title" style={{ marginTop: 18 }}>Wissen</div>
+      <p className="muted small">Deine Dateien als Nachschlagewerk: Vor jeder Antwort sucht NOVA darin passende Stellen und nutzt sie. Alles bleibt lokal, nichts wird hochgeladen.</p>
+      <div className="kb-list">
+        {sources.map((s) => (
+          <div key={s.id} className="kb-row">
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+              <input type="checkbox" checked={s.enabled} onChange={(e) => run(() => b.knowledgeSetEnabled(s.id, e.target.checked))} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={s.paths.join('\n')}>{s.name}</span>
+              <span className="muted small">
+                {s.files} Datei{s.files === 1 ? '' : 'en'}
+              </span>
+            </label>
+            {s.kind !== 'builtin' && (
+              <>
+                <button className="ghost small" disabled={busy} onClick={() => run(() => b.knowledgeRefresh(s.id))} title="Neu einlesen">
+                  Neu einlesen
+                </button>
+                <button className="ghost small" disabled={busy} onClick={() => window.confirm(`„${s.name}“ aus der Bibliothek entfernen? Deine Dateien bleiben unverändert.`) && run(() => b.knowledgeRemove(s.id))}>
+                  Entfernen
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="modal-foot left">
+        <button disabled={busy} onClick={() => run(() => b.knowledgeAddFolder(), 'Ordner hinzugefügt')}>Ordner hinzufügen…</button>
+        <button disabled={busy} onClick={() => run(() => b.knowledgeAddFiles(), 'Dateien hinzugefügt')}>Dateien hinzufügen…</button>
+      </div>
+      {busy && <p className="muted small">Wird eingelesen …</p>}
+      {note && <p className={note.startsWith('✗') ? 'error-text small' : 'ok-text small'}>{note}</p>}
+    </>
+  );
+}
+
 function AgentProfileSection() {
   const [profile, setProfile] = useState<AgentProfile | null>(null);
   const [versions, setVersions] = useState(0);
@@ -382,6 +458,7 @@ function AgentProfileSection() {
         />{' '}
         Internetzugriff (Websuche und Seiten lesen, nur lesend)
       </label>
+      <AboutEditor profile={profile} onSave={(about) => run(() => saveProfile({ ...profile, about }, 'Über mich'), 'Über mich gespeichert')} />
       <textarea className="settings-textarea" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }} spellCheck={false} rows={12} value={text} onChange={(e) => setText(e.target.value)} aria-label="Agenten-Profil (JSON)" />
       {parseError && <p className="error-text small">{parseError}</p>}
       <div className="modal-foot left">

@@ -6,7 +6,7 @@ import type { NovaDocument } from '../core/types';
 import type { ChatMessage } from '../ai/providers';
 import { PROVIDER_DEFAULTS } from '../ai/providers';
 import { describeContext, executeActions, type ActionResult } from '../ai/tools';
-import { bridge, readAsDataUrl, aiStream, getProfile, getSettings, saveSettings, updateProfile, webFetch, webSearch, type AISettings } from '../platform';
+import { bridge, readAsDataUrl, aiStream, getProfile, getSettings, saveSettings, searchKnowledge, updateProfile, webFetch, webSearch, type AISettings } from '../platform';
 import { loadPrefs, migrateMemoryToProfile, remember, updatePrefs } from './prefs';
 import { Markdown } from './Markdown';
 import { useEditor } from '../store/editor';
@@ -199,7 +199,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
             // Agent tools: internet (read-only) and the self-improving profile.
             const { profile } = await getProfile();
             for (const a of all.filter(isAgentTool)) {
-              extra.push(await runAgentTool(a, { webEnabled: profile.tools.web, webSearch, webFetch, updateProfile }));
+              extra.push(await runAgentTool(a, { webEnabled: profile.tools.web, webSearch, webFetch, updateProfile, searchKnowledge: (q) => searchKnowledge(q, 4, 3000) }));
             }
             // App tools: NOVA adapts its own look and memory.
             for (const a of all.filter((x) => (APP_TOOLS as readonly string[]).includes(x.tool))) {
@@ -257,7 +257,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
         },
         ac.signal,
         6,
-        { ...(await promptExtras()), userChanges },
+        { ...(await promptExtras()), userChanges, knowledge: await searchKnowledge(req) },
       );
       setHistory(newHistory.slice(-20));
       if (document.hidden || !document.hasFocus()) window.nova?.notify('NOVA', 'Der KI-Assistent ist fertig.');

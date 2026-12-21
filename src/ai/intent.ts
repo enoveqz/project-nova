@@ -18,7 +18,7 @@ const BUILD_RE = new RegExp(
 );
 
 // Questions *about* how to do something are not requests to do it.
-const HOWTO_RE = /^\s*(wie|how)\s+(kann|könnte|koennte|mache|erstelle|baue|do|can|should)\s+(ich|man|i|you)\b/i;
+const HOWTO_RE = /^\s*(wie|how|wo|where|warum|why|was\s+muss)\s+(\w+\s+){0,2}(ich|man|i|we|wir)\b/i;
 
 // Talking about NOVA itself: allowed to adapt its own look or profile.
 const SELF_RE = /\b(nova|dich|dein\w*|yourself|your)\b[\s\S]*\b(anpass|optimier|verbesser|änder|aender|einstell|stell|merk|aussehen|farbe|akzent|theme|modus|profil|regel|lern)\w*|\b(anpass|optimier|verbesser|merk)\w*\b[\s\S]*\b(dich|dein\w*|nova)\b/i;

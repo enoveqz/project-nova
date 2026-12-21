@@ -2565,3 +2565,8 @@ kbd {
   padding: 0 3px 0 0;
   transform: translateX(-100%);
 }
+
+/* Knowledge library (settings) */
+.kb-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
+.kb-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--glass-bg, rgba(120, 120, 120, 0.08)); }
+.kb-row button.small { font-size: 12px; padding: 3px 8px; }

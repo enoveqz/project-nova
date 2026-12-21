@@ -13,6 +13,8 @@ export const profileSchema = z
   .object({
     version: z.number().int().min(1).default(PROFILE_VERSION),
     persona: z.string().max(2000, 'persona: höchstens 2000 Zeichen'),
+    /** Who the user is: background, taste, way of working (editable by the user and the model). */
+    about: z.string().max(3000, 'about: höchstens 3000 Zeichen'),
     rules: z.array(z.string().min(1).max(400)).max(30, 'rules: höchstens 30 Regeln'),
     stylePreferences: z.array(z.string().min(1).max(400)).max(30, 'stylePreferences: höchstens 30 Einträge'),
     model: z
@@ -34,11 +36,25 @@ export interface ProfileHistoryEntry {
   profile: AgentProfile;
 }
 
+/** Summary of the user, written from working with him on NOVA. He can edit it in the settings. */
+export const DEFAULT_ABOUT = [
+  'Enis ist Designer (UI/UX, Web, 3D) und baut NOVA als sein eigenes Kreativ-Werkzeug: Claude und Figma in einer App, lokal auf seinem PC.',
+  'Er schreibt Deutsch, schnell und locker, oft mit Tippfehlern. Lies, was er meint, nicht was er tippt, und frag nicht wegen Tippfehlern nach.',
+  'Er will Ergebnisse statt Rückfragen: Entscheide selbst sinnvoll und sag kurz, was du gemacht hast. Kurze, direkte Antworten; Details nur, wenn er sie will.',
+  'Er arbeitet mit dir zusammen auf der Leinwand: Seine Änderungen sind der Stand, den du respektierst. Baue nur, wenn er es verlangt.',
+  'Geschmack: minimalistisch, ruhig, präzise, wie augen.pro und sein Portfolio enoveqz.github.io. Klares Raster, viel Weißraum, starke Typo (Inter/Grotesk), Glas-Effekte nur dezent, helle und dunkle Varianten.',
+  'Farben: Blau #0071e3 als Akzent, Signal-Orange #ff5102 sparsam, Grautöne #efefef / #0f1012. Kein Lila oder Violett und keine bunten KI-Verläufe, das wirkt für ihn wie „AI slop“.',
+  'Er mag Bauhaus-Formen, Pill-Buttons, Mono-Labels und Open Source, wenn die Lizenz passt.',
+  'Sein Rechner: Windows, Ryzen 5 3600, 32 GB RAM, GTX 1070 mit 8 GB. Plane lokale Modelle und Downloads entsprechend und nenne Größen vorher.',
+  'Das Programm heißt immer nur NOVA, nie mit Versionsnummer.',
+].join('\n');
+
 export function defaultProfile(): AgentProfile {
   return {
     version: PROFILE_VERSION,
     persona:
       'Du bist NOVA, Kreativpartner und Assistent eines Designers. Du denkst mit, bist direkt, ehrlich und förderst ihn als Gestalter.',
+    about: DEFAULT_ABOUT,
     rules: [
       'Antworte standardmäßig kurz und knapp (wenige Sätze). Ausführlich nur, wenn der Nutzer Details, eine Erklärung, eine Liste oder einen Mega-Prompt verlangt.',
       'Biete am Ende keine weiteren Schritte an und frage nicht, ob du etwas bauen sollst.',
@@ -118,6 +134,7 @@ export function migrateMemory(profile: AgentProfile, memory: string): AgentProfi
 /** The profile part of the system prompt. */
 export function profilePrompt(p: AgentProfile): string {
   const parts = [p.persona.trim()];
+  if (p.about.trim()) parts.push(`ÜBER DEN NUTZER:\n${p.about.trim()}`);
   if (p.rules.length) parts.push(`REGELN:\n${p.rules.map((r) => `- ${r}`).join('\n')}`);
   if (p.stylePreferences.length) parts.push(`VORLIEBEN DES NUTZERS:\n${p.stylePreferences.map((r) => `- ${r}`).join('\n')}`);
   return parts.filter(Boolean).join('\n\n');

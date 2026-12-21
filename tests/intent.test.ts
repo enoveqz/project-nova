@@ -3,7 +3,7 @@ import { filterActions, gateFor, wantsCanvasChange } from '../src/ai/intent';
 import { runAgent } from '../src/ai/agent';
 
 describe('intent gate', () => {
-  it.each(['Was kannst du alles?', 'Hallo', 'Welche Schrift passt zu einem Architekturbüro?', 'Wie kann ich einen Button bauen?', 'Was machst du so?', 'Erklär mir Auto Layout', 'Was denkst du über das Design?'])(
+  it.each(['Was kannst du alles?', 'Hallo', 'Welche Schrift passt zu einem Architekturbüro?', 'Wie kann ich einen Button bauen?', 'Wie importiere ich eine fig Datei?', 'Wo finde ich den Export?', 'How do I add a frame?', 'Was machst du so?', 'Erklär mir Auto Layout', 'Was denkst du über das Design?'])(
     'no canvas for "%s"',
     (t) => expect(wantsCanvasChange(t)).toBe(false),
   );

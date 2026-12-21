@@ -20,6 +20,8 @@ export interface PromptExtras {
   profile?: AgentProfile;
   /** Pre-formatted "ÄNDERUNGEN DES NUTZERS …" block for the next user turn. */
   userChanges?: string;
+  /** Matching passages from the user's knowledge library for this request. */
+  knowledge?: string;
 }
 
 /** App-level tools (not part of the document): NOVA can adapt itself. */
@@ -120,10 +122,11 @@ NOVA: Schwarzer Pill-Button mit weißer Schrift.
 \`\`\``;
 }
 
-export function userTurn(request: string, context: string, userChanges = ''): string {
+export function userTurn(request: string, context: string, userChanges = '', knowledge = ''): string {
   const changes = userChanges.trim() ? `\n\n${userChanges.trim()}` : '';
+  const kb = knowledge.trim() ? `\n\nWISSEN AUS DER BIBLIOTHEK (nutze es nur, wenn es zur Anfrage passt; nenne die Quelle kurz):\n${knowledge.trim()}` : '';
   const mega = isMegaPromptRequest(request) ? `\n\n${MEGA_PROMPT_REMINDER}` : !gateFor(request).canvas ? `\n\n${NO_CANVAS_HINT}` : '';
-  return `KONTEXT (aktueller Projektzustand):\n${context}${changes}\n\nANFRAGE:\n${request}${mega}`;
+  return `KONTEXT (aktueller Projektzustand):\n${context}${changes}${kb}\n\nANFRAGE:\n${request}${mega}`;
 }
 
 export function followUpTurn(results: ActionResult[], context: string): string {
@@ -212,7 +215,7 @@ export async function runAgent(
   let sys = systemPrompt(extras);
   let repairs = 0;
   const gate = gateFor(request);
-  const msgs: ChatMessage[] = [...history, { role: 'user', content: userTurn(request, cb.context(), extras.userChanges) }];
+  const msgs: ChatMessage[] = [...history, { role: 'user', content: userTurn(request, cb.context(), extras.userChanges, extras.knowledge) }];
   for (let round = 0; round < maxRounds; round++) {
     let acc = '';
     const full = await transport.stream(sys, msgs, (t) => {

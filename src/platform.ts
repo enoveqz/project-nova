@@ -1,4 +1,5 @@
 // Thin platform layer: Electron (via the preload bridge) or plain browser.
+import { formatHits } from './ai/knowledge';
 import { applyPatch, loadProfile, popHistory, pushHistory, validateProfile, type AgentProfile, type ProfileHistoryEntry } from './ai/profile';
 import type { SearchResult } from './ai/webparse';
 import { streamChat, listModels, pullOllamaModel, PROVIDER_DEFAULTS, type ChatMessage, type ModelInfo, type ProviderConfig, type ProviderKind } from './ai/providers';
@@ -51,6 +52,17 @@ export interface LibraryIndex {
   chats: LibraryChat[];
 }
 
+export interface KnowledgeSourceInfo {
+  id: string;
+  name: string;
+  kind: 'builtin' | 'folder' | 'files';
+  paths: string[];
+  files: number;
+  chunks: number;
+  enabled: boolean;
+  addedAt: number;
+}
+
 export interface FigImportFrame {
   id: string;
   name: string;
@@ -83,6 +95,13 @@ export interface NovaBridge {
   getSettings: () => Promise<AISettings>;
   setSettings: (s: AISettings) => Promise<AISettings>;
   hardware: () => Promise<HardwareInfo>;
+  knowledgeStatus: () => Promise<KnowledgeSourceInfo[]>;
+  knowledgeAddFiles: () => Promise<KnowledgeSourceInfo[]>;
+  knowledgeAddFolder: () => Promise<KnowledgeSourceInfo[]>;
+  knowledgeRefresh: (id: string) => Promise<KnowledgeSourceInfo[]>;
+  knowledgeRemove: (id: string) => Promise<KnowledgeSourceInfo[]>;
+  knowledgeSetEnabled: (id: string, on: boolean) => Promise<KnowledgeSourceInfo[]>;
+  knowledgeSearch: (q: string, k?: number) => Promise<{ source: string; sourceName: string; file: string; text: string; score: number }[]>;
   figStatus: () => Promise<{ installed: boolean; path: string | null; version: string | null; downloadBytes: number | null; canDownload: boolean }>;
   figInstall: (reqId: string) => Promise<string>;
   figImport: (reqId: string, path?: string) => Promise<FigImportResult | null>;
@@ -242,6 +261,14 @@ export async function webSearch(query: string): Promise<SearchResult[]> {
   const b = bridge();
   if (!b) throw new Error('Internetzugriff gibt es nur in der Desktop-App.');
   return b.webSearch(query).catch((e) => Promise.reject(cleanIpcError(e)));
+}
+
+/** Searches the local knowledge library; returns passages formatted for the model ('' if none). */
+export async function searchKnowledge(query: string, k = 3, max = 2200): Promise<string> {
+  const b = bridge();
+  if (!b?.knowledgeSearch) return '';
+  const hits = await b.knowledgeSearch(query, k).catch(() => []);
+  return formatHits(hits, (id) => hits.find((h) => h.source === id)?.sourceName ?? id, max);
 }
 
 export async function webFetch(url: string): Promise<{ url: string; title: string; text: string }> {
