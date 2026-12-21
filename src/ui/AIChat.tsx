@@ -26,11 +26,11 @@ interface UiMessage {
 
 const SUGGESTIONS = [
   'Was kannst du alles?',
-  'Erstelle eine Premium-Landingpage für ein futuristisches Architekturstudio: dunkle Farben, große Typografie, minimalistisches Layout.',
-  'Mach die Überschrift größer und die Buttons runder.',
-  'Erstelle ein minimalistisches Logo für „Nova Labs“ als SVG.',
-  'Schlage eine Farbpalette mit 5 Farben für eine Wellness-App vor und lege sie als Farbfelder an.',
-  'Baue eine 3D-Szene mit einem metallischen Torus auf einem Sockel.',
+  'Landingpage für ein Architekturstudio, ruhig und minimal',
+  'Logo für „Nova Labs“ als SVG',
+  'Farbpalette für eine Wellness-App',
+  '3D: Torus auf Sockel, 3 Sekunden drehen lassen',
+  'Mach mir einen Mega-Prompt für …',
 ];
 
 export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () => void; docked?: boolean }) {
@@ -303,7 +303,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
             {!messages.length && (
               <div className="ai-welcome">
                 <h2>Hallo{loadPrefs().memory ? ' wieder' : ''}. Was machen wir?</h2>
-                <p>Frag mich alles, oder lass mich gestalten: Ich baue echte, editierbare Designs auf der Leinwand und 3D-Szenen, und über MCP steuere ich auch Programme wie Blender. Sag mir einfach, wie NOVA aussehen soll, dann passe ich auch die App an.</p>
+                <p>Frag mich alles. Wenn du etwas gestalten willst, baue ich es direkt auf der Leinwand.</p>
                 <div className="ai-suggestions">
                   {SUGGESTIONS.map((s) => (
                     <button key={s} onClick={() => send(s)}>{s}</button>
@@ -338,7 +338,7 @@ export function AIChat({ onOpenSettings, docked = false }: { onOpenSettings: () 
             </label>
             <textarea
               value={input}
-              placeholder={useEditor.getState().selection.length ? 'Was soll mit der Auswahl passieren?' : 'Was möchtest du erstellen?'}
+              placeholder={useEditor.getState().selection.length ? 'Was soll mit der Auswahl passieren?' : 'Frag etwas oder beschreib, was du gestalten willst'}
               rows={2}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {

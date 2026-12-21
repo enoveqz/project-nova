@@ -7,6 +7,12 @@ import { resolveInstanceCached } from '../core/components';
 import { pathD, polygonPoints, starPoints } from '../core/geometry';
 import type { Asset, Page, Paint, SceneNode } from '../core/types';
 
+/** Corner radius clamped like Figma (a big radius makes a pill, never an ellipse). */
+function corner(n: { radius?: number; width: number; height: number }) {
+  const r = Math.max(0, Math.min(n.radius ?? 0, n.width / 2, n.height / 2));
+  return { rx: r, ry: r };
+}
+
 interface Ctx {
   page: Page;
   assets: Record<string, Asset>;
@@ -65,7 +71,7 @@ function Defs({ node }: { node: SceneNode }) {
       <FilterDef node={node} />
       {node.type === 'frame' && node.clip && (
         <clipPath id={`clip-${node.id}`}>
-          <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.radius} />
+          <rect x={node.x} y={node.y} width={node.width} height={node.height} {...corner(node)} />
         </clipPath>
       )}
     </defs>
@@ -83,7 +89,7 @@ function Shape({ node, ctx }: { node: SceneNode; ctx: Ctx }): ReactNode {
   const common = { fill, stroke, strokeWidth: sw };
   switch (node.type) {
     case 'rect':
-      return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.radius} {...common} />;
+      return <rect x={node.x} y={node.y} width={node.width} height={node.height} {...corner(node)} {...common} />;
     case 'ellipse':
       return <ellipse cx={node.x + node.width / 2} cy={node.y + node.height / 2} rx={node.width / 2} ry={node.height / 2} {...common} />;
     case 'polygon':
@@ -154,7 +160,7 @@ function Shape({ node, ctx }: { node: SceneNode; ctx: Ctx }): ReactNode {
       if (node.instanceOf) return <InstanceView node={node} ctx={ctx} />;
       return (
         <>
-          <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.radius} {...common} />
+          <rect x={node.x} y={node.y} width={node.width} height={node.height} {...corner(node)} {...common} />
           <g clipPath={node.clip ? `url(#clip-${node.id})` : undefined}>
             {node.children.map((id) => (
               <NodeView key={id} id={id} node={ctx.page.nodes[id]} ctx={ctx} />
@@ -179,20 +185,20 @@ function InstanceView({ node, ctx }: { node: Extract<SceneNode, { type: 'frame' 
   const resolved = depth < 8 && !cyclic ? resolveInstanceCached(ctx.pages ?? [ctx.page], node) : null;
   if (!resolved) {
     // Main component missing: dashed placeholder (not exported as content).
-    return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.radius} fill="rgba(255,92,122,0.06)" stroke="#ff5c7a" strokeDasharray="6 4" />;
+    return <rect x={node.x} y={node.y} width={node.width} height={node.height} {...corner(node)} fill="rgba(255,92,122,0.06)" stroke="#ff5c7a" strokeDasharray="6 4" />;
   }
   const vctx: Ctx = { ...ctx, page: resolved.page, depth: depth + 1, mains: [...(ctx.mains ?? []), node.instanceOf!] };
   const root = resolved.root;
   return (
     <>
-      <rect x={root.x} y={root.y} width={root.width} height={root.height} rx={root.radius} fill={paintRef(root, root.fill, 'fill')} stroke={paintRef(root, root.stroke, 'stroke')} strokeWidth={root.stroke.type === 'none' ? 0 : root.strokeWidth} />
+      <rect x={root.x} y={root.y} width={root.width} height={root.height} {...corner(root)} fill={paintRef(root, root.fill, 'fill')} stroke={paintRef(root, root.stroke, 'stroke')} strokeWidth={root.stroke.type === 'none' ? 0 : root.strokeWidth} />
       {root.fill.type === 'linear' || root.stroke.type === 'linear' || root.clip ? (
         <defs>
           <GradientDef node={root} paint={root.fill} kind="fill" />
           <GradientDef node={root} paint={root.stroke} kind="stroke" />
           {root.clip && (
             <clipPath id={`clip-${root.id}`}>
-              <rect x={root.x} y={root.y} width={root.width} height={root.height} rx={root.radius} />
+              <rect x={root.x} y={root.y} width={root.width} height={root.height} {...corner(root)} />
             </clipPath>
           )}
         </defs>

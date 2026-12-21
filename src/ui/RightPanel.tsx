@@ -73,7 +73,14 @@ function Props2D() {
         <Section title="Seite">
           <div className="row">
             <span className="row-label">Hintergrund</span>
-            <ColorField value={page.background} onChange={(v) => useEditor.getState().apply('Hintergrund', (d) => { activePage(d).background = v; }, 'pagebg')} />
+            {page.background === '#111215' ? (
+              // The default background follows the light/dark theme.
+              <button className="ghost small" title="Eigene Farbe festlegen" onClick={() => useEditor.getState().apply('Hintergrund', (d) => { activePage(d).background = document.documentElement.dataset.theme === 'light' ? '#efefef' : '#16171a'; }, 'pagebg')}>
+                Automatisch (Design)
+              </button>
+            ) : (
+              <ColorField value={page.background} onChange={(v) => useEditor.getState().apply('Hintergrund', (d) => { activePage(d).background = v; }, 'pagebg')} />
+            )}
           </div>
         </Section>
         <Section title="Tastenkürzel">
